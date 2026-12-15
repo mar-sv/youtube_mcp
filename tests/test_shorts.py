@@ -46,6 +46,7 @@ def test_store_liked_leaves_out_exactly_the_shorts(
                 url=url,
                 duration_seconds=duration,
                 music_play=False,
+                short=expected,
             )
         ]
     )

@@ -4,7 +4,7 @@ import logging
 import threading
 from collections.abc import Callable
 from contextlib import closing
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from itertools import islice
 from typing import Annotated
 
@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from youtube_mcp.data_api import SEARCH_MAX_RESULTS, DataApi, DataApiError, VideoDetails
 from youtube_mcp.session import HistoryEntry, SessionExpired, SessionUnavailable, YouTubeSession
 from youtube_mcp.shorts import is_short
-from youtube_mcp.store import Store
+from youtube_mcp.store import Store, StoredWatch
 from youtube_mcp.taste import TasteProfile, taste_profile
 from youtube_mcp.video_ids import parse_video_id
 
@@ -80,11 +80,8 @@ class HistoryItem(BaseModel):
     title: str
     channel: str
     url: str
-    watched_at: datetime = Field(
-        description=(
-            "Approximate time of the latest watch: when a refresh found it newly watched or "
-            "rewatched. Entries from the first import carry the import time."
-        )
+    watched_on: date | None = Field(
+        description="The Watch day of the latest watch (local calendar day); null if unknown."
     )
 
 
@@ -142,7 +139,7 @@ def create_server(
         consecutive stored entries. Rewatched videos move to the top. Raises
         SessionUnavailable.
         """
-        feed: list[tuple[HistoryEntry, int | None]] = []  # entry, stored seq
+        feed: list[tuple[HistoryEntry, StoredWatch | None]] = []
         ids: set[str] = set()
         stored_run = 0
         read_any = False
@@ -151,9 +148,9 @@ def create_server(
             if entry.music_play or entry.id in ids:
                 continue
             ids.add(entry.id)
-            seq = store.watched_seq(entry.id)
-            feed.append((entry, seq))
-            stored_run = stored_run + 1 if seq is not None else 0
+            stored = store.stored_watch(entry.id)
+            feed.append((entry, stored))
+            stored_run = stored_run + 1 if stored is not None else 0
             if stored_run >= STOP_AFTER_STORED:
                 break
         if not read_any and store.count_watched():
@@ -529,7 +526,7 @@ def create_server(
         found = store.search_watched(query, limit + 1)
         items = [
             HistoryItem(
-                id=w.id, title=w.title, channel=w.channel, url=w.url, watched_at=w.watched_at
+                id=w.id, title=w.title, channel=w.channel, url=w.url, watched_on=w.watched_on
             )
             for w in found[:limit]
         ]
@@ -602,17 +599,23 @@ def _require_video_id(id_or_url: str) -> str:
 
 
 def _watched_since_last_refresh(
-    feed: list[tuple[HistoryEntry, int | None]],
+    feed: list[tuple[HistoryEntry, StoredWatch | None]],
 ) -> list[HistoryEntry]:
     """The top of the feed (newest first) that was watched since the last refresh.
 
-    That is everything down to the lowest entry that is new, or stored but moved above an
-    entry it used to be older than (a rewatch). Stored entries below it are untouched.
+    That is everything down to the lowest entry that is new, or stored but rewatched:
+    moved above an entry it used to be older than, or filed under a later Watch day than
+    the stored one. Stored entries below it are untouched.
     """
     newest_below = -1
     for i in range(len(feed) - 1, -1, -1):
-        seq = feed[i][1]
-        if seq is None or seq < newest_below:
+        entry, stored = feed[i]
+        if stored is None or stored.seq < newest_below or _later_day(entry, stored):
             return [e for e, _ in feed[: i + 1]]
-        newest_below = max(newest_below, seq)
+        newest_below = max(newest_below, stored.seq)
     return []
+
+
+def _later_day(entry: HistoryEntry, stored: StoredWatch) -> bool:
+    day, stored_day = entry.watch_day, stored.watched_on
+    return day is not None and (stored_day is None or day > stored_day)

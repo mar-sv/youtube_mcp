@@ -3,12 +3,15 @@
 import logging
 import re
 from collections.abc import Callable, Generator, Iterator
+from datetime import date
 from typing import TYPE_CHECKING, Any, Protocol
 
 from pydantic import BaseModel
 from yt_dlp import YoutubeDL
 from yt_dlp.cookies import CookieLoadError
 from yt_dlp.utils import ExtractorError, YoutubeDLError
+
+from youtube_mcp.shorts import is_short
 
 if TYPE_CHECKING:
     from yt_dlp import _Params
@@ -23,6 +26,9 @@ class HistoryEntry(BaseModel):
     url: str
     duration_seconds: int | None
     music_play: bool
+    short: bool
+    watch_day: date | None = None
+    """The Watch day of a Watch history entry; None when unknown, and for other feeds."""
 
 
 class UpNextEntry(BaseModel):
@@ -296,13 +302,15 @@ def _history_entry(raw: dict[str, Any]) -> HistoryEntry | None:
     url = raw.get("url") or f"https://www.youtube.com/watch?v={video_id}"
     channel = raw.get("channel") or raw.get("uploader") or ""
     duration = raw.get("duration")
+    duration_seconds = int(duration) if duration is not None else None
     return HistoryEntry(
         id=video_id,
         title=raw.get("title") or "",
         channel=channel,
         url=url,
-        duration_seconds=int(duration) if duration is not None else None,
+        duration_seconds=duration_seconds,
         music_play=is_music_play(channel, url),
+        short=is_short(url, duration_seconds),
     )
 
 
