@@ -277,9 +277,14 @@ def _history_entry(raw: dict[str, Any]) -> HistoryEntry | None:
         channel=channel,
         url=url,
         duration_seconds=int(duration) if duration is not None else None,
-        # Auto-generated "Artist - Topic" channels carry YouTube Music tracks.
-        music_play=channel.endswith(" - Topic") or "music.youtube.com" in url,
+        music_play=is_music_play(channel, url),
     )
+
+
+def is_music_play(channel: str, url: str) -> bool:
+    """Whether a feed entry is a Music play, judged by its channel and URL."""
+    # Auto-generated "Artist - Topic" channels carry YouTube Music tracks.
+    return channel.endswith(" - Topic") or "music.youtube.com" in url
 
 
 class _YtDlpLogger:

@@ -13,7 +13,9 @@ from pydantic import BaseModel, Field
 
 from youtube_mcp.data_api import SEARCH_MAX_RESULTS, DataApi, DataApiError, VideoDetails
 from youtube_mcp.session import HistoryEntry, SessionExpired, SessionUnavailable, YouTubeSession
+from youtube_mcp.shorts import is_short
 from youtube_mcp.store import Store
+from youtube_mcp.taste import TasteProfile, taste_profile
 from youtube_mcp.video_ids import parse_video_id
 
 Clock = Callable[[], datetime]
@@ -33,8 +35,6 @@ lose those for good. A run of stored entries is a safe sign that the rest is alr
 """
 WATCH_HISTORY_SOURCE = "watch_history"
 LIKED_SOURCE = "liked_videos"
-SHORT_MAX_SECONDS = 60
-"""A video this long or shorter is a Short."""
 
 
 class VideoItem(BaseModel):
@@ -108,7 +108,7 @@ class RefreshResult(BaseModel):
     watch_history_total: int
     liked_added: int
     liked_removed: int = Field(description="Videos no longer liked, removed from the store.")
-    liked_total: int
+    liked_total: int = Field(description="All stored Liked videos, Shorts included.")
 
 
 def create_server(
@@ -284,7 +284,11 @@ def create_server(
         details = get_details(ids) if ids else {}
         found = [d for d in (details.get(i) for i in ids) if d is not None]
         if not include_shorts:
-            left = [d for d in found if not (_is_short(d) or d.id in linked_shorts)]
+            left = [
+                d
+                for d in found
+                if not (is_short(d.url, d.duration_seconds) or d.id in linked_shorts)
+            ]
             if n_shorts := len(found) - len(left):
                 left_out.append(f"{n_shorts} Shorts (pass include_shorts=true to include)")
             found = left
@@ -492,7 +496,7 @@ def create_server(
         Shorts are left out.
         """
         notice = refresh_if_stale()
-        found = store.liked(limit + 1, short_max_seconds=SHORT_MAX_SECONDS)
+        found = store.liked(limit + 1)
         items = [LikedItem(id=v.id, title=v.title, channel=v.channel, url=v.url) for v in found]
         hint = (
             f"Showing the {limit} most recently liked videos; more exist. Raise limit to see more."
@@ -500,6 +504,27 @@ def create_server(
             else None
         )
         return LikedList(items=items[:limit], hint=hint, notice=notice)
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Get taste profile",
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=False,
+        )
+    )
+    def get_taste_profile() -> TasteProfile:
+        """Summarise the user's YouTube taste: top channels and topics from the Watch
+        history and Liked videos, weighted towards recent viewing, Liked videos counting
+        more than plain watches. Shorts and Music plays don't count.
+
+        Call it first when suggesting videos, instead of loading the whole Watch history.
+        """
+        notice = refresh_if_stale()
+        found = taste_profile(store.all_watched(), store.all_liked())
+        found.notice = notice
+        return found
 
     return mcp
 
@@ -512,12 +537,6 @@ def _require_video_id(id_or_url: str) -> str:
             "Pass an 11-character ID or a watch, youtu.be or shorts URL."
         )
     return video_id
-
-
-def _is_short(video: VideoDetails) -> bool:
-    """Whether a video is a Short by its duration. Unknown (None or legacy 0) is not."""
-    d = video.duration_seconds
-    return d is not None and 0 < d <= SHORT_MAX_SECONDS
 
 
 def _watched_since_last_refresh(
