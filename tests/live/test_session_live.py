@@ -57,4 +57,25 @@ def test_reads_the_top_of_the_home_feed():
     for entry in entries:
         assert len(entry.id) == 11
         assert entry.title
-        assert entry.url.startswith("https://www.youtube.com/")
+        # Watch or /shorts/ links: get_home_feed tells Shorts apart by link and duration.
+        assert entry.url in (
+            f"https://www.youtube.com/watch?v={entry.id}",
+            f"https://www.youtube.com/shorts/{entry.id}",
+        ), entry.url
+    assert any(e.duration_seconds for e in entries), "No home feed entry has a duration"
+
+
+def test_home_feed_raw_entries_have_the_shape_the_adapter_relies_on():
+    """Checks hand-written tests/recorded/home_entries.json against the real ':ytrec' feed."""
+    session = FirefoxSession(os.environ.get("YOUTUBE_MCP_FIREFOX_PROFILE") or None)
+
+    raw = list(islice(session._feed(":ytrec", check_login=True), 20))  # pyright: ignore[reportPrivateUsage]
+
+    videos = [r for r in raw if r.get("ie_key") == "Youtube"]
+    assert videos, f"No 'Youtube' ie_key entries; ie_keys seen: {[r.get('ie_key') for r in raw]}"
+    for r in videos:
+        assert r.get("_type") == "url"
+        assert len(r["id"]) == 11
+        assert r.get("title")
+        assert r.get("url", "").startswith("https://www.youtube.com/"), r.get("url")
+    assert any(r.get("duration") for r in videos), "No raw home feed entry has a duration"

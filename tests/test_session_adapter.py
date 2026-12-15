@@ -27,10 +27,18 @@ LIKED_PAGE = "https://www.youtube.com/playlist?list=LL"
 HOME_PAGE = "https://www.youtube.com/feed/recommended"
 
 
+class FakeExtractor:
+    """Stands in for a yt-dlp YouTube extractor: whether the cookies hold a login."""
+
+    def __init__(self, authenticated: bool):
+        self.is_authenticated = authenticated
+
+
 class FakeYtDlp:
     """Stands in for yt_dlp.YoutubeDL: ':ythis', ':ytfav' and ':ytrec' resolve to their feed
     pages, whose entries (`entries`, `liked` and `home`) are replayed lazily. Optionally
-    raises, or logs a warning while paging."""
+    raises, logs a warning while paging, or has cookies without a login
+    (`authenticated=False`)."""
 
     def __init__(
         self,
@@ -39,6 +47,7 @@ class FakeYtDlp:
         warning: str | None = None,
         liked: Iterable[dict[str, Any]] = (),
         home: Iterable[dict[str, Any]] = (),
+        authenticated: bool = True,
     ):
         self.pages = {HISTORY_PAGE: list(entries), LIKED_PAGE: list(liked), HOME_PAGE: list(home)}
         self.error = error
@@ -46,6 +55,7 @@ class FakeYtDlp:
         self.params: dict[str, Any] = {}
         self.urls: list[str] = []
         self.ie_keys: list[str | None] = []
+        self.authenticated = authenticated
 
     def __call__(self, params: dict[str, Any]) -> "FakeYtDlp":
         self.params = params
@@ -56,6 +66,9 @@ class FakeYtDlp:
 
     def __exit__(self, *exc: object) -> None:
         pass
+
+    def get_info_extractor(self, ie_key: str) -> FakeExtractor:
+        return FakeExtractor(self.authenticated)
 
     def extract_info(self, url: str, download: bool, process: bool, ie_key: str | None = None):
         assert download is False and process is False
@@ -165,6 +178,8 @@ async def test_imports_recorded_liked_videos_feed(make_server: MakeServer):
 
 
 async def test_reads_recorded_home_feed(make_server: MakeServer):
+    # home_entries.json is hand-written, not captured (see home_entries.NOTE.txt); the live
+    # test checks the real feed has this shape.
     ytdlp = FakeYtDlp(home=recorded("home_entries.json"))
     data_api = FakeDataApi(
         [
@@ -184,14 +199,22 @@ async def test_reads_recorded_home_feed(make_server: MakeServer):
     assert data_api.calls == [["rQ55cwW6Kds", "Ks-_Mh1QhMc"]]
 
 
-async def test_home_feed_login_required_becomes_open_firefox_hint(make_server: MakeServer):
-    error = DownloadError(
-        "ERROR: [youtube:recommended] :ytrec: Login details are needed to download this "
-        "content. Use --cookies-from-browser or --cookies for the authentication."
-    )
-    session = FirefoxSession(ydl_class=FakeYtDlp(error=error))
+async def test_logged_out_home_feed_becomes_open_firefox_hint(make_server: MakeServer):
+    # yt-dlp serves ':ytrec' without a login (no "Login details are needed" error), as a
+    # generic logged-out feed: the cookies without a login give the session away.
+    ytdlp = FakeYtDlp(home=recorded("home_entries.json"), authenticated=False)
 
-    async with Client(make_server(session_=session)) as c:
+    async with Client(make_server(session_=FirefoxSession(ydl_class=ytdlp))) as c:
+        with pytest.raises(ToolError, match="open Firefox and visit YouTube"):
+            await c.call_tool("get_home_feed", {"include_seen": True})
+
+    assert HOME_PAGE not in ytdlp.urls  # no feed fetched for a logged-out session
+
+
+async def test_empty_home_feed_becomes_open_firefox_hint(make_server: MakeServer):
+    ytdlp = FakeYtDlp(home=[])
+
+    async with Client(make_server(session_=FirefoxSession(ydl_class=ytdlp))) as c:
         with pytest.raises(ToolError, match="open Firefox and visit YouTube"):
             await c.call_tool("get_home_feed", {"include_seen": True})
 

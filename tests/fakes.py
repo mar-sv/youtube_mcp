@@ -1,6 +1,6 @@
 """Fakes for the external adapters, used by tests through the MCP interface."""
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Generator, Iterable, Iterator
 from datetime import UTC, datetime, timedelta
 
 from youtube_mcp.data_api import DataApiError, VideoDetails
@@ -71,7 +71,7 @@ class FakeSession:
             raise SessionExpired()
         yield from self.liked
 
-    def home_feed(self) -> Iterator[HistoryEntry]:
+    def home_feed(self) -> Generator[HistoryEntry]:
         if self.expired:
             raise SessionExpired()
         yield from self.home

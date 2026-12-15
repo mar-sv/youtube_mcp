@@ -3,6 +3,7 @@
 import logging
 import threading
 from collections.abc import Callable
+from contextlib import closing
 from datetime import datetime, timedelta
 from itertools import islice
 from typing import Annotated
@@ -363,7 +364,12 @@ def create_server(
         Seen videos and Shorts are left out unless asked for.
         """
         try:
-            feed = list(islice(session.home_feed(), HOME_FEED_ENTRIES))
+            # Close the feed after the top entries, so no further page is fetched.
+            with closing(session.home_feed()) as entries:
+                feed = list(islice(entries, HOME_FEED_ENTRIES))
+            if not feed:
+                # A logged-in home feed is never empty: the session is logged out.
+                raise SessionExpired()
         except SessionUnavailable as e:
             raise ToolError(str(e)) from e
         return video_list(

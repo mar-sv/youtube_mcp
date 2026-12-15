@@ -114,3 +114,13 @@ async def test_expired_session_gives_open_firefox_error(
     async with Client(make_server()) as c:
         with pytest.raises(ToolError, match="open Firefox and visit YouTube"):
             await c.call_tool("get_home_feed", {})
+
+
+async def test_empty_home_feed_means_the_session_expired(
+    make_server: MakeServer, session: FakeSession
+):
+    # A logged-in home feed is never empty; an empty one means the session is logged out.
+    session.home = []
+    async with Client(make_server()) as c:
+        with pytest.raises(ToolError, match="open Firefox and visit YouTube"):
+            await c.call_tool("get_home_feed", {})
