@@ -10,7 +10,7 @@ from itertools import islice
 
 import pytest
 
-from youtube_mcp.session import FirefoxSession, SessionExpired
+from youtube_mcp.session import FirefoxSession, SessionUnavailable
 
 pytestmark = pytest.mark.live
 
@@ -20,7 +20,7 @@ def test_reads_the_newest_watch_history_entries():
 
     try:
         entries = list(islice(session.watch_history(), 5))
-    except SessionExpired as e:
+    except SessionUnavailable as e:
         pytest.fail(str(e))
 
     assert entries, "Watch history is empty: is the Firefox session logged in?"

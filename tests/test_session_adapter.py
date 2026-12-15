@@ -1,8 +1,8 @@
 """refresh and search_history through the MCP interface, backed by the real session
-adapter reading recorded yt-dlp feed entries instead of YouTube."""
+adapter driving a fake yt-dlp that replays recorded feed entries."""
 
 import json
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -16,29 +16,76 @@ from tests.conftest import MakeServer
 from youtube_mcp.session import FirefoxSession
 
 RECORDED = Path(__file__).parent / "recorded"
+INVALID_COOKIES = (
+    "[youtube:tab] The provided YouTube account cookies are no longer valid. They have likely "
+    "been rotated in the browser as a security measure."
+)
 
 
-def replay(name: str, feeds: list[str]):
-    entries = json.loads((RECORDED / name).read_text(encoding="utf-8"))
+class FakeYtDlp:
+    """Stands in for yt_dlp.YoutubeDL: ':ythis' resolves to the feed page, whose entries
+    are replayed lazily. Optionally raises, or logs a warning while paging."""
 
-    def extract(feed: str) -> Iterator[dict[str, Any]]:
-        feeds.append(feed)
-        yield from entries
+    def __init__(
+        self,
+        entries: Iterable[dict[str, Any]] = (),
+        error: Exception | None = None,
+        warning: str | None = None,
+    ):
+        self.entries = list(entries)
+        self.error = error
+        self.warning = warning
+        self.params: dict[str, Any] = {}
+        self.urls: list[str] = []
 
-    return extract
+    def __call__(self, params: dict[str, Any]) -> "FakeYtDlp":
+        self.params = params
+        return self
+
+    def __enter__(self) -> "FakeYtDlp":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        pass
+
+    def extract_info(self, url: str, download: bool, process: bool, ie_key: str | None = None):
+        assert download is False and process is False
+        self.urls.append(url)
+        if self.error:
+            raise self.error
+        if url == ":ythis":
+            return {"_type": "url", "url": "https://www.youtube.com/feed/history"}
+        return {"_type": "playlist", "id": "history", "entries": self._pages()}
+
+    def _pages(self) -> Iterator[dict[str, Any]]:
+        if self.warning:
+            self.params["logger"].warning(self.warning)
+        yield from self.entries
 
 
-def failing(error: Exception):
-    def extract(feed: str) -> Iterator[dict[str, Any]]:
-        raise error
-        yield {}
+def cookie_load_failure() -> DownloadError:
+    """What yt-dlp raises when Firefox's cookie database can't be found: report_error wraps
+    the CookieLoadError in a DownloadError."""
+    try:
+        try:
+            raise FileNotFoundError("could not find firefox cookies database in 'C:\\Profiles'")
+        except FileNotFoundError:
+            raise CookieLoadError("failed to load cookies") from None
+    except CookieLoadError as e:
+        assert e.__traceback__ is not None
+        return DownloadError(
+            "ERROR: could not find firefox cookies database in 'C:\\Profiles'",
+            (type(e), e, e.__traceback__),
+        )
 
-    return extract
+
+def recorded(name: str) -> list[dict[str, Any]]:
+    return json.loads((RECORDED / name).read_text(encoding="utf-8"))
 
 
 async def test_imports_recorded_history_feed(make_server: MakeServer):
-    feeds: list[str] = []
-    session = FirefoxSession(extract=replay("history_entries.json", feeds))
+    ytdlp = FakeYtDlp(recorded("history_entries.json"))
+    session = FirefoxSession(ydl_class=ytdlp)
 
     async with Client(make_server(session_=session)) as c:
         result = await c.call_tool("refresh", {})
@@ -46,7 +93,9 @@ async def test_imports_recorded_history_feed(make_server: MakeServer):
         short = await c.call_tool("search_history", {"query": "shortest"})
         music = await c.call_tool("search_history", {"query": "bohemian"})
 
-    assert feeds == [":ythis"]
+    assert ytdlp.urls == [":ythis", "https://www.youtube.com/feed/history"]
+    assert ytdlp.params["cookiesfrombrowser"] == ("firefox",)
+    assert ytdlp.params["quiet"] is True
     assert result.structured_content == {"watch_history_added": 3, "watch_history_total": 3}
     assert rust.structured_content is not None
     assert rust.structured_content["items"] == [
@@ -66,6 +115,14 @@ async def test_imports_recorded_history_feed(make_server: MakeServer):
     assert music.structured_content["items"] == []
 
 
+async def test_reads_cookies_from_the_configured_profile(make_server: MakeServer):
+    ytdlp = FakeYtDlp()
+    async with Client(make_server(session_=FirefoxSession("work", ydl_class=ytdlp))) as c:
+        await c.call_tool("refresh", {})
+
+    assert ytdlp.params["cookiesfrombrowser"] == ("firefox", "work")
+
+
 @pytest.mark.parametrize(
     "error",
     [
@@ -74,21 +131,53 @@ async def test_imports_recorded_history_feed(make_server: MakeServer):
             "content. Use --cookies-from-browser or --cookies for the authentication."
         ),
         ExtractorError("Sign in to confirm you're not a bot", expected=True),
-        CookieLoadError("failed to load cookies"),
     ],
 )
 async def test_session_errors_become_open_firefox_hint(make_server: MakeServer, error: Exception):
-    session = FirefoxSession(extract=failing(error))
+    session = FirefoxSession(ydl_class=FakeYtDlp(error=error))
 
     async with Client(make_server(session_=session)) as c:
         with pytest.raises(ToolError, match="open Firefox and visit YouTube"):
             await c.call_tool("refresh", {})
 
 
-async def test_other_yt_dlp_errors_are_masked(make_server: MakeServer):
-    session = FirefoxSession(extract=failing(DownloadError("ERROR: HTTP Error 500: secret")))
+async def test_cookies_rejected_by_youtube_become_open_firefox_hint(make_server: MakeServer):
+    ytdlp = FakeYtDlp(recorded("history_entries.json"), warning=INVALID_COOKIES)
+
+    async with Client(make_server(session_=FirefoxSession(ydl_class=ytdlp))) as c:
+        with pytest.raises(ToolError, match="open Firefox and visit YouTube"):
+            await c.call_tool("refresh", {})
+
+
+@pytest.mark.parametrize(
+    ("profile", "named", "error"),
+    [
+        ("work", "'work'", cookie_load_failure()),
+        (None, "the default Firefox profile", cookie_load_failure()),
+        (None, "the default Firefox profile", CookieLoadError("failed to load cookies")),
+    ],
+)
+async def test_unreadable_cookies_name_the_profile_variable(
+    make_server: MakeServer, profile: str | None, named: str, error: Exception
+):
+    ytdlp = FakeYtDlp(error=error)
+    session = FirefoxSession(profile, ydl_class=ytdlp)
 
     async with Client(make_server(session_=session)) as c:
+        with pytest.raises(ToolError) as raised:
+            await c.call_tool("refresh", {})
+        found = await c.call_tool("search_history", {"query": "x"})
+
+    assert "YOUTUBE_MCP_FIREFOX_PROFILE" in str(raised.value)
+    assert named in str(raised.value)
+    assert found.structured_content is not None
+    assert "YOUTUBE_MCP_FIREFOX_PROFILE" in found.structured_content["notice"]
+
+
+async def test_other_yt_dlp_errors_are_masked(make_server: MakeServer):
+    ytdlp = FakeYtDlp(error=DownloadError("ERROR: HTTP Error 500: secret"))
+
+    async with Client(make_server(session_=FirefoxSession(ydl_class=ytdlp))) as c:
         with pytest.raises(ToolError) as raised:
             await c.call_tool("refresh", {})
 

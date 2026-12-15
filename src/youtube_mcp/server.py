@@ -12,7 +12,7 @@ from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
 
 from youtube_mcp.data_api import DataApi, DataApiError, VideoDetails
-from youtube_mcp.session import SessionExpired, YouTubeSession
+from youtube_mcp.session import HistoryEntry, SessionExpired, SessionUnavailable, YouTubeSession
 from youtube_mcp.store import Store
 from youtube_mcp.video_ids import parse_video_id
 
@@ -22,7 +22,16 @@ log = logging.getLogger(__name__)
 
 STALE_AFTER = timedelta(hours=1)
 """Taste-signal tools refresh first when the last refresh is older than this."""
-HISTORY = "watch_history"
+RETRY_AFTER = timedelta(minutes=5)
+"""After a failed automatic refresh, Taste-signal tools wait this long before retrying."""
+STOP_AFTER_STORED = 20
+"""A refresh stops after this many consecutive already-stored entries (about one feed page).
+
+Spec story 20 says "stop at the first video already stored", but a rewatch puts a stored
+video on top of the feed, above videos watched since the last refresh; stopping there would
+lose those for good. A run of stored entries is a safe sign that the rest is already stored.
+"""
+WATCH_HISTORY_SOURCE = "watch_history"
 
 
 class Video(BaseModel):
@@ -68,43 +77,65 @@ def create_server(
     mcp = FastMCP("youtube-mcp", mask_error_details=True)
     refresh_lock = threading.Lock()  # one refresh at a time; FastMCP runs tools in threads
 
-    def refresh_history() -> int:
-        """Import Watch history entries newer than the newest stored one; return how many.
+    failure: tuple[datetime, str] | None = None  # last failed automatic refresh: when, notice
 
-        Stops at the first entry already stored; the first refresh reads the whole feed.
-        Raises SessionExpired.
+    def refresh_history() -> int:
+        """Import Watch history entries watched since the last refresh; return how many are new.
+
+        The first refresh reads the whole feed; later ones stop after STOP_AFTER_STORED
+        consecutive stored entries. Rewatched videos move to the top. Raises
+        SessionUnavailable.
         """
-        new = []
+        nonlocal failure
+        feed: list[tuple[HistoryEntry, int | None]] = []  # entry, stored seq
         ids: set[str] = set()
+        stored_run = 0
+        read_any = False
         for entry in session.watch_history():
-            if store.is_watched(entry.id):
-                break
+            read_any = True
             if entry.music_play or entry.id in ids:
                 continue
             ids.add(entry.id)
-            new.append(entry)
+            seq = store.watched_seq(entry.id)
+            feed.append((entry, seq))
+            stored_run = stored_run + 1 if seq is not None else 0
+            if stored_run >= STOP_AFTER_STORED:
+                break
+        if not read_any and store.count_watched():
+            # The feed is never empty once something was watched: the session is logged out.
+            raise SessionExpired()
         now = clock()
-        added = store.add_watched(new, watched_at=now)
-        store.set_last_refresh(HISTORY, now)
+        added = store.record_watched(_watched_since_last_refresh(feed), watched_at=now)
+        store.set_last_refresh(WATCH_HISTORY_SOURCE, now)
+        failure = None
         return added
 
     def refresh_if_stale() -> str | None:
         """Refresh Taste signals if the last refresh is over an hour old.
 
-        Returns a notice for the user when the session has expired; stored data still serves.
+        Returns a notice for the user when refreshing fails; stored data still serves.
         """
+        nonlocal failure
         with refresh_lock:
-            last = store.last_refresh(HISTORY)
-            if last is not None and clock() - last <= STALE_AFTER:
+            now = clock()
+            last = store.last_refresh(WATCH_HISTORY_SOURCE)
+            if last is not None and now - last <= STALE_AFTER:
                 return None
+            if failure is not None and now - failure[0] <= RETRY_AFTER:
+                return failure[1]
             try:
                 refresh_history()
-            except SessionExpired as e:
+            except SessionUnavailable as e:
                 log.warning("Watch history refresh skipped: %s", e)
-                return f"Showing stored data; refresh failed. {e}"
+                failure = (now, f"Showing stored data; refresh failed. {e}")
+                return failure[1]
             except Exception:
                 log.exception("Watch history refresh failed")
-                return "Showing stored data; refreshing the Watch history failed unexpectedly."
+                failure = (
+                    now,
+                    "Showing stored data; refreshing the Watch history failed unexpectedly.",
+                )
+                return failure[1]
         return None
 
     def get_details(ids: list[str]) -> dict[str, VideoDetails]:
@@ -171,7 +202,7 @@ def create_server(
         with refresh_lock:
             try:
                 added = refresh_history()
-            except SessionExpired as e:
+            except SessionUnavailable as e:
                 raise ToolError(str(e)) from e
         return RefreshResult(watch_history_added=added, watch_history_total=store.count_watched())
 
@@ -216,3 +247,20 @@ def create_server(
         return HistorySearch(items=items, hint=hint, notice=notice)
 
     return mcp
+
+
+def _watched_since_last_refresh(
+    feed: list[tuple[HistoryEntry, int | None]],
+) -> list[HistoryEntry]:
+    """The top of the feed (newest first) that was watched since the last refresh.
+
+    That is everything down to the lowest entry that is new, or stored but moved above an
+    entry it used to be older than (a rewatch). Stored entries below it are untouched.
+    """
+    newest_below = -1
+    for i in range(len(feed) - 1, -1, -1):
+        seq = feed[i][1]
+        if seq is None or seq < newest_below:
+            return [e for e, _ in feed[: i + 1]]
+        newest_below = max(newest_below, seq)
+    return []

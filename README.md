@@ -13,10 +13,18 @@ file at `~/.youtube_mcp/youtube_mcp.db`.
 | `refresh()` | Fetch new Watch history entries now. Tools that read your history already do this when it is over an hour old. |
 
 Your Watch history comes from your logged-in YouTube session in Firefox (see
-`docs/adr/0001-firefox-cookies-as-history-source.md`). The first refresh imports all the history
-YouTube shows (this can take a while); later ones stop at the first video already stored. YouTube
-Music plays are left out. `watched_at` is when a refresh first saw the entry, so everything from the
-first import shares the import time.
+`docs/adr/0001-firefox-cookies-as-history-source.md`). YouTube Music plays are left out.
+
+- **First refresh** imports all the history YouTube shows. With years of history this can take
+  minutes, and it runs inside whichever call triggers it (usually the first `search_history`), so
+  consider calling `refresh` once right after setup.
+- **Later refreshes** stop after 20 videos in a row that are already stored (about one feed page),
+  not at the first stored one: a rewatch puts an old video on top of the feed, above videos watched
+  since the last refresh, and stopping there would lose them. Rewatched videos move to the top.
+- `watched_at` is when a refresh first saw the entry (or saw it rewatched); YouTube's feed carries
+  no watch time, so everything from the first import shares the import time.
+- If an automatic refresh fails (for example an expired session), tools serve stored data with a
+  notice and wait 5 minutes before trying again.
 
 ## Setup
 
@@ -43,6 +51,8 @@ Needs [uv](https://docs.astral.sh/uv/). Clone the repo, then `uv sync`.
 
 If a tool says to "open Firefox and visit YouTube", the session has expired: open that profile,
 visit youtube.com (log in again if asked), then retry. Stored history keeps working meanwhile.
+If it says it "could not read YouTube cookies", Firefox or the profile wasn't found: check
+`YOUTUBE_MCP_FIREFOX_PROFILE`.
 
 ### Register in Claude Desktop
 

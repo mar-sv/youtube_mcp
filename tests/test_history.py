@@ -40,10 +40,10 @@ async def test_refresh_imports_history_and_search_finds_it(
     ]
 
 
-async def test_later_refresh_stops_at_first_stored_entry_without_duplicates(
+async def test_later_refresh_stops_after_twenty_stored_entries_without_duplicates(
     make_server: MakeServer, session: FakeSession, clock: FakeClock
 ):
-    session.watch(*(entry(f"old{n:08d}", f"Old video {n}") for n in range(5)))
+    session.watch(*(entry(f"old{n:08d}", f"Old video {n}") for n in range(30)))
     async with Client(make_server()) as c:
         first = await c.call_tool("refresh", {})
         clock.advance(minutes=5)
@@ -53,14 +53,74 @@ async def test_later_refresh_stops_at_first_stored_entry_without_duplicates(
         third = await c.call_tool("refresh", {})
         found = await search(c, "video", limit=50)
 
-    assert first.structured_content == {"watch_history_added": 5, "watch_history_total": 5}
-    assert second.structured_content == {"watch_history_added": 1, "watch_history_total": 6}
-    assert third.structured_content == {"watch_history_added": 0, "watch_history_total": 6}
-    assert session.entries_read == 2 + 1  # new + first stored, then just the stored top
+    assert first.structured_content == {"watch_history_added": 30, "watch_history_total": 30}
+    assert second.structured_content == {"watch_history_added": 1, "watch_history_total": 31}
+    assert third.structured_content == {"watch_history_added": 0, "watch_history_total": 31}
+    assert session.entries_read == (1 + 20) + 20  # new + a stored run, then just a stored run
     ids = [i["id"] for i in found["items"]]
-    assert sorted(ids) == sorted({*ids}) and len(ids) == 6
-    new = next(i for i in found["items"] if i["id"] == "newvideo001")
-    assert new["watched_at"] == "2026-01-01T00:05:00Z"
+    assert len(ids) == len(set(ids)) == 31
+    watched = {i["id"]: i["watched_at"] for i in found["items"]}
+    assert watched["newvideo001"] == "2026-01-01T00:05:00Z"
+    assert watched["old00000000"] == "2026-01-01T00:00:00Z"
+
+
+async def test_rewatch_does_not_hide_videos_watched_before_it(
+    make_server: MakeServer, session: FakeSession, clock: FakeClock
+):
+    a = entry("aaaaaaaaaaa", "Talk alpha")
+    session.watch(a, *(entry(f"old{n:08d}", f"Old {n}") for n in range(25)))
+    async with Client(make_server()) as c:
+        await c.call_tool("refresh", {})
+        clock.advance(minutes=10)
+        # Watch B, then rewatch A: the feed now shows A on top, then B.
+        session.history.remove(a)
+        session.watch(a, entry("bbbbbbbbbbb", "Talk beta"))
+        result = await c.call_tool("refresh", {})
+        found = await search(c, "talk")
+
+    assert result.structured_content == {"watch_history_added": 1, "watch_history_total": 27}
+    assert {i["id"]: i["watched_at"] for i in found["items"]} == {
+        "aaaaaaaaaaa": "2026-01-01T00:10:00Z",
+        "bbbbbbbbbbb": "2026-01-01T00:10:00Z",
+    }
+
+
+async def test_rewatch_alone_moves_the_video_to_the_top(
+    make_server: MakeServer, session: FakeSession, clock: FakeClock
+):
+    a = entry("aaaaaaaaaaa", "Talk alpha")
+    c_ = entry("ccccccccccc", "Talk gamma")
+    session.watch(c_, a)
+    async with Client(make_server()) as c:
+        await c.call_tool("refresh", {})
+        clock.advance(minutes=10)
+        session.history = [a, c_]
+        result = await c.call_tool("refresh", {})
+        found = await search(c, "talk")
+
+    assert result.structured_content == {"watch_history_added": 0, "watch_history_total": 2}
+    assert {i["id"]: i["watched_at"] for i in found["items"]} == {
+        "aaaaaaaaaaa": "2026-01-01T00:10:00Z",
+        "ccccccccccc": "2026-01-01T00:00:00Z",
+    }
+
+
+async def test_empty_feed_with_stored_history_means_the_session_expired(
+    make_server: MakeServer, session: FakeSession
+):
+    session.watch(entry("aaaaaaaaaaa", "Stored talk"))
+    async with Client(make_server()) as c:
+        await c.call_tool("refresh", {})
+        session.history = []
+        with pytest.raises(ToolError, match="open Firefox and visit YouTube"):
+            await c.call_tool("refresh", {})
+
+
+async def test_empty_feed_on_first_refresh_is_just_empty(make_server: MakeServer):
+    async with Client(make_server()) as c:
+        result = await c.call_tool("refresh", {})
+
+    assert result.structured_content == {"watch_history_added": 0, "watch_history_total": 0}
 
 
 async def test_video_listed_twice_in_the_feed_is_stored_once(
@@ -185,6 +245,23 @@ async def test_expired_session_search_still_serves_stored_data_with_notice(
     assert "open Firefox and visit YouTube" in stale["notice"]
     assert "open Firefox and visit YouTube" in again["notice"]
     assert fresh_ok["notice"] is None
+
+
+async def test_failed_refresh_is_not_retried_for_five_minutes(
+    make_server: MakeServer, session: FakeSession, clock: FakeClock
+):
+    session.expired = True
+    async with Client(make_server()) as c:
+        first = await search(c, "x")
+        clock.advance(minutes=5)
+        soon = await search(c, "x")
+        clock.advance(seconds=1)
+        later = await search(c, "x")
+
+    assert session.history_reads == 2
+    assert "open Firefox" in first["notice"]
+    assert "open Firefox" in soon["notice"]
+    assert "open Firefox" in later["notice"]
 
 
 async def test_refresh_survives_a_server_restart(

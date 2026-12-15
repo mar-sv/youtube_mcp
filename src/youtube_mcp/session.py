@@ -2,13 +2,16 @@
 
 import logging
 import re
-from collections.abc import Callable, Iterable, Iterator
-from typing import Any, Protocol
+from collections.abc import Callable, Iterator
+from typing import TYPE_CHECKING, Any, Protocol
 
 from pydantic import BaseModel
 from yt_dlp import YoutubeDL
 from yt_dlp.cookies import CookieLoadError
-from yt_dlp.utils import YoutubeDLError
+from yt_dlp.utils import ExtractorError, YoutubeDLError
+
+if TYPE_CHECKING:
+    from yt_dlp import _Params
 
 
 class HistoryEntry(BaseModel):
@@ -22,16 +25,30 @@ class HistoryEntry(BaseModel):
     music_play: bool
 
 
-class SessionExpired(Exception):
+class SessionUnavailable(Exception):
+    """The YouTube session can't be used; the message says how to fix it."""
+
+
+class SessionExpired(SessionUnavailable):
     """The logged-in YouTube session in Firefox is missing or has expired."""
 
-    message = (
-        "Your YouTube session in Firefox is missing or has expired: "
-        "open Firefox and visit YouTube (log in if asked), then try again."
-    )
+    def __init__(self) -> None:
+        super().__init__(
+            "Your YouTube session in Firefox is missing or has expired: "
+            "open Firefox and visit YouTube (log in if asked), then try again."
+        )
 
-    def __init__(self, message: str | None = None):
-        super().__init__(message or self.message)
+
+class CookiesUnavailable(SessionUnavailable):
+    """Firefox's cookies could not be read at all (no Firefox, or no such profile)."""
+
+    def __init__(self, profile: str | None) -> None:
+        where = f"profile {profile!r}" if profile else "the default Firefox profile"
+        super().__init__(
+            f"Could not read YouTube cookies from {where}. Check that Firefox is installed and "
+            "has been opened at least once, and that YOUTUBE_MCP_FIREFOX_PROFILE (in the "
+            "server's env) is unset or names a profile listed in Firefox's about:profiles."
+        )
 
 
 class YouTubeSession(Protocol):
@@ -40,39 +57,81 @@ class YouTubeSession(Protocol):
     def watch_history(self) -> Iterator[HistoryEntry]:
         """The Watch history feed, newest first, fetched lazily page by page.
 
-        Raises SessionExpired when the session can't be used.
+        Raises SessionUnavailable when the session can't be used.
         """
         ...
 
 
-Extract = Callable[[str], Iterable[dict[str, Any]]]
-"""Reads a yt-dlp feed keyword (e.g. ':ythis') and yields its flat entries, lazily."""
-
 _ID = re.compile(r"[A-Za-z0-9_-]{11}")
 _AUTH_ERROR = re.compile(r"log ?in|sign in|cookies|authenticat", re.IGNORECASE)
+_COOKIES_REJECTED = "cookies are no longer valid"
 
 
 class FirefoxSession:
     """Real session adapter: yt-dlp with cookies from a Firefox profile.
 
     `profile` is a Firefox profile name or path (YOUTUBE_MCP_FIREFOX_PROFILE); None means the
-    default profile. Tests pass `extract` to replay recorded yt-dlp entries.
+    default profile. Tests pass a fake `ydl_class` in place of yt_dlp.YoutubeDL.
     """
 
-    def __init__(self, profile: str | None = None, extract: Extract | None = None):
-        self._extract = extract or _yt_dlp_feed(profile)
+    def __init__(self, profile: str | None = None, *, ydl_class: Callable[..., Any] = YoutubeDL):
+        self._profile = profile
+        self._ydl_class = ydl_class
 
     def watch_history(self) -> Iterator[HistoryEntry]:
         try:
-            for raw in self._extract(":ythis"):
+            for raw in self._feed(":ythis"):
                 if entry := _history_entry(raw):
                     yield entry
-        except CookieLoadError as e:
-            raise SessionExpired() from e
         except YoutubeDLError as e:
+            if _caused_by_cookie_loading(e):
+                raise CookiesUnavailable(self._profile) from e
             if _AUTH_ERROR.search(str(e)):
                 raise SessionExpired() from e
             raise
+
+    def _feed(self, feed: str) -> Iterator[dict[str, Any]]:
+        """The flat entries of a yt-dlp feed keyword such as ':ythis', fetched lazily."""
+        logger = _YtDlpLogger()
+        params: _Params = {
+            "quiet": True,
+            "noprogress": True,
+            "logger": logger,
+            "extract_flat": "in_playlist",
+            "cookiesfrombrowser": ("firefox", self._profile) if self._profile else ("firefox",),
+        }
+        with self._ydl_class(params) as ydl:
+            info: dict[str, Any] = dict(ydl.extract_info(feed, download=False, process=False))
+            # ':ythis' resolves to a url result for the feed page; follow it without
+            # processing, so the entries stay a lazy page-by-page generator.
+            while info.get("_type") in ("url", "url_transparent"):
+                info = dict(
+                    ydl.extract_info(
+                        info["url"], download=False, process=False, ie_key=info.get("ie_key")
+                    )
+                )
+            for entry in info.get("entries") or ():
+                logger.raise_if_cookies_rejected()
+                yield entry
+            # YouTube may reject rotated cookies with only a warning and an empty feed.
+            logger.raise_if_cookies_rejected()
+
+
+def _caused_by_cookie_loading(error: BaseException) -> bool:
+    """Whether yt-dlp failed to read Firefox's cookies. yt-dlp usually reports that as a
+    DownloadError whose exc_info holds the CookieLoadError."""
+    seen: set[int] = set()
+    todo: list[BaseException | None] = [error]
+    while todo:
+        e = todo.pop()
+        if e is None or id(e) in seen:
+            continue
+        if isinstance(e, CookieLoadError):
+            return True
+        seen.add(id(e))
+        exc_info = getattr(e, "exc_info", None)
+        todo += [e.__cause__, e.__context__, exc_info[1] if exc_info else None]
+    return False
 
 
 def _history_entry(raw: dict[str, Any]) -> HistoryEntry | None:
@@ -98,12 +157,17 @@ def _history_entry(raw: dict[str, Any]) -> HistoryEntry | None:
 
 
 class _YtDlpLogger:
-    """Routes yt-dlp output to logging (stderr); stdout belongs to MCP."""
+    """Routes yt-dlp output to logging (stderr; stdout is MCP's) and notices when YouTube
+    rejects the cookies, which yt-dlp reports only as a warning."""
 
     _log = logging.getLogger("youtube_mcp.yt_dlp")
 
-    def __init__(self, ydl: object = None) -> None:
-        pass
+    def __init__(self, ydl: object = None) -> None:  # signature required by yt-dlp's stubs
+        self.cookies_rejected = False
+
+    def raise_if_cookies_rejected(self) -> None:
+        if self.cookies_rejected:
+            raise ExtractorError("YouTube rejected the account cookies", expected=True)
 
     def debug(self, message: str) -> None:
         self._log.debug(message)
@@ -112,6 +176,8 @@ class _YtDlpLogger:
         self._log.info(message)
 
     def warning(self, message: str, *, once: bool = False, only_once: bool = False) -> None:
+        if _COOKIES_REJECTED in message:
+            self.cookies_rejected = True
         self._log.warning(message)
 
     def error(self, message: str) -> None:
@@ -122,29 +188,3 @@ class _YtDlpLogger:
 
     def stderr(self, message: str) -> None:
         self._log.debug(message)
-
-
-def _yt_dlp_feed(profile: str | None) -> Extract:
-
-    def extract(feed: str) -> Iterator[dict[str, Any]]:
-        with YoutubeDL(
-            {
-                "quiet": True,
-                "noprogress": True,
-                "logger": _YtDlpLogger(),
-                "extract_flat": "in_playlist",
-                "cookiesfrombrowser": ("firefox", profile) if profile else ("firefox",),
-            }
-        ) as ydl:
-            info: dict[str, Any] = dict(ydl.extract_info(feed, download=False, process=False))
-            # ':ythis' resolves to a url result for the feed page; follow it without
-            # processing, so the entries stay a lazy page-by-page generator.
-            while info.get("_type") in ("url", "url_transparent"):
-                info = dict(
-                    ydl.extract_info(
-                        info["url"], download=False, process=False, ie_key=info.get("ie_key")
-                    )
-                )
-            yield from info.get("entries") or ()
-
-    return extract

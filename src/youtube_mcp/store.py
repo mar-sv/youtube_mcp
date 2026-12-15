@@ -38,6 +38,10 @@ CREATE TRIGGER IF NOT EXISTS watch_history_ai AFTER INSERT ON watch_history BEGI
     INSERT INTO watch_history_fts (rowid, title, channel)
     VALUES (new.seq, new.title, new.channel);
 END;
+CREATE TRIGGER IF NOT EXISTS watch_history_ad AFTER DELETE ON watch_history BEGIN
+    INSERT INTO watch_history_fts (watch_history_fts, rowid, title, channel)
+    VALUES ('delete', old.seq, old.title, old.channel);
+END;
 CREATE TABLE IF NOT EXISTS refreshes (
     source TEXT PRIMARY KEY,
     refreshed_at TEXT NOT NULL
@@ -91,17 +95,19 @@ class Store:
                 [(v.id, v.model_dump_json(), fetched_at.isoformat()) for v in videos],
             )
 
-    def is_watched(self, video_id: str) -> bool:
+    def watched_seq(self, video_id: str) -> int | None:
+        """Recency rank of a stored Watch history entry (higher is newer), or None."""
         with self._lock:
             row = self._db.execute(
-                "SELECT 1 FROM watch_history WHERE id = ?", (video_id,)
+                "SELECT seq FROM watch_history WHERE id = ?", (video_id,)
             ).fetchone()
-        return row is not None
+        return row[0] if row else None
 
-    def add_watched(self, entries: Sequence[HistoryEntry], watched_at: datetime) -> int:
-        """Add new Watch history entries (newest first) above the stored ones.
+    def record_watched(self, entries: Sequence[HistoryEntry], watched_at: datetime) -> int:
+        """Put entries watched since the last refresh (newest first) above all stored ones.
 
-        Entries already stored are skipped. Returns how many were added.
+        New entries are added; stored ones (rewatches) move to the top with the new
+        `watched_at`. Returns how many were new.
         """
         rows = [
             (e.id, e.title, e.channel, e.url, e.duration_seconds, watched_at.isoformat())
@@ -109,12 +115,15 @@ class Store:
         ]
         with self._lock, self._db:
             (before,) = self._db.execute("SELECT count(*) FROM watch_history").fetchone()
-            self._db.executemany(
-                "INSERT OR IGNORE INTO watch_history "
-                "(id, title, channel, url, duration_seconds, watched_at) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
-                rows,
-            )
+            for row in rows:
+                self._db.execute("DELETE FROM watch_history WHERE id = ?", (row[0],))
+                self._db.execute(
+                    "INSERT INTO watch_history "
+                    "(seq, id, title, channel, url, duration_seconds, watched_at) "
+                    "VALUES ((SELECT coalesce(max(seq), 0) + 1 FROM watch_history), "
+                    "?, ?, ?, ?, ?, ?)",
+                    row,
+                )
             (after,) = self._db.execute("SELECT count(*) FROM watch_history").fetchone()
         return after - before
 
