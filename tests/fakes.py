@@ -45,6 +45,8 @@ class FakeSession:
         self.liked = list(liked)
         self.home: list[HistoryEntry] = []
         self.expired = False
+        self.history_fails_after: int | None = None
+        """When set, reading the Watch history raises SessionExpired after this many entries."""
         self.up_next_lists: dict[str, list[UpNextEntry]] = {}
         """Up next per video ID; a video missing here has no readable Up next, as with the
         real adapter (UpNextUnavailable)."""
@@ -66,7 +68,9 @@ class FakeSession:
         self.history_reads += 1
         if self.expired:
             raise SessionExpired()
-        for entry in self.history:
+        for n, entry in enumerate(self.history):
+            if n == self.history_fails_after:
+                raise SessionExpired()
             self.entries_read += 1
             yield entry
 

@@ -24,6 +24,10 @@ are left out of the Watch history. Video details and searches use the YouTube Da
 - **First refresh** imports all the Watch history and Liked videos YouTube shows. With years of
   history this can take minutes, and it runs inside whichever call triggers it (usually the first
   `get_taste_profile`), so consider calling `refresh` once right after setup.
+- **Upgrading** from a version that read the Watch history through yt-dlp: the first refresh
+  re-reads the whole Watch history once and repairs the stored copy (channels, Watch days, missing
+  Shorts, YouTube's order). Stored videos you since deleted on YouTube are kept, below the rest.
+  If it fails, the next refresh tries again.
 - **Later refreshes** stop after 20 videos in a row that are already stored (about one feed page),
   not at the first stored one: a rewatch puts an old video on top of the feed, above videos watched
   since the last refresh, and stopping there would lose them. Rewatched videos move to the top.
