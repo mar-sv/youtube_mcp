@@ -81,6 +81,7 @@ def test_stdout_is_pure_json_rpc_and_lists_tools(tmp_path: Path):
         "get_home_feed",
         "get_liked",
         "get_taste_profile",
+        "get_up_next",
         "get_video",
         "refresh",
         "search_history",

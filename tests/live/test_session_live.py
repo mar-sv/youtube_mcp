@@ -45,6 +45,19 @@ def test_reads_the_newest_liked_videos():
         assert entry.url.startswith("https://www.youtube.com/")
 
 
+def test_reads_up_next_from_the_internal_endpoint():
+    session = FirefoxSession(os.environ.get("YOUTUBE_MCP_FIREFOX_PROFILE") or None)
+
+    try:
+        entries = session.up_next("dQw4w9WgXcQ")
+    except SessionUnavailable as e:
+        pytest.fail(str(e))
+
+    assert entries, "Up next is empty"
+    for entry in entries:
+        assert len(entry.id) == 11
+
+
 def test_reads_the_top_of_the_home_feed():
     session = FirefoxSession(os.environ.get("YOUTUBE_MCP_FIREFOX_PROFILE") or None)
 

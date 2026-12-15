@@ -61,6 +61,16 @@ class VideoList(BaseModel):
     )
 
 
+class UpNextList(VideoList):
+    fallback: str | None = Field(
+        None,
+        description=(
+            "Set when YouTube's Up next could not be read; the items then come from a YouTube "
+            "search for the video's title and channel instead."
+        ),
+    )
+
+
 class HistoryItem(BaseModel):
     id: str
     title: str
@@ -237,16 +247,18 @@ def create_server(
 
         Use it to judge what a video is about, e.g. before suggesting similar ones.
         """
-        video_id = parse_video_id(id_or_url)
-        if video_id is None:
-            raise ToolError(
-                f"{id_or_url!r} is not a YouTube video ID or URL. "
-                "Pass an 11-character ID or a watch, youtu.be or shorts URL."
-            )
+        video_id = _require_video_id(id_or_url)
         details = get_details([video_id]).get(video_id)
         if details is None:
             raise ToolError(f"No video found with ID {video_id!r}.")
         return details
+
+    def search(query: str) -> list[str]:
+        """IDs of YouTube's best matches for `query` (one Data API search: 100 units)."""
+        try:
+            return data_api.search(query, SEARCH_MAX_RESULTS)
+        except DataApiError as e:
+            raise ToolError(str(e)) from e
 
     def video_list(
         ids: list[str],
@@ -334,12 +346,82 @@ def create_server(
         Seen videos and Shorts are left out unless asked for. Each call costs 100 of the
         daily 10,000 Data API quota units, so prefer one well-chosen query over many.
         """
-        try:
-            found = data_api.search(query, SEARCH_MAX_RESULTS)
-        except DataApiError as e:
-            raise ToolError(str(e)) from e
         return video_list(
-            found, include_seen=include_seen, include_shorts=include_shorts, limit=limit
+            search(query), include_seen=include_seen, include_shorts=include_shorts, limit=limit
+        )
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Get Up next",
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=True,
+        )
+    )
+    def get_up_next(
+        video: Annotated[
+            str,
+            Field(
+                description="An 11-character video ID, or a YouTube watch, youtu.be or shorts URL.",
+                max_length=500,
+            ),
+        ],
+        include_seen: Annotated[
+            bool, Field(description="Also return Seen videos (in the Watch history).")
+        ] = False,
+        include_shorts: Annotated[bool, Field(description="Also return Shorts.")] = False,
+        limit: Annotated[int, Field(description="Most results to return.", ge=1, le=50)] = 10,
+    ) -> UpNextList:
+        """YouTube's own personalised Up next list for a video: what YouTube would suggest
+        watching after it. Returns ID, title, channel, duration and URL of each.
+
+        Seen videos and Shorts are left out unless asked for. If Up next can't be read,
+        falls back to a YouTube search (100 Data API quota units) and says so.
+        """
+        video_id = _require_video_id(video)
+        session_notice = None
+        try:
+            found = session.up_next(video_id)
+        except SessionUnavailable as e:
+            log.warning("Up next unavailable, falling back to search: %s", e)
+            session_notice = str(e)
+        except Exception:
+            log.exception("Reading Up next failed; falling back to search")
+        else:
+            result = video_list(
+                [e.id for e in found if e.id != video_id],
+                include_seen=include_seen,
+                include_shorts=include_shorts,
+                limit=limit,
+                shorts={e.id for e in found if e.short},
+            )
+            return UpNextList(**result.model_dump())
+
+        try:
+            source = get_details([video_id]).get(video_id)
+            if source is None:
+                raise ToolError(f"No video found with ID {video_id!r}.")
+            result = video_list(
+                [i for i in search(f"{source.title} {source.channel}") if i != video_id],
+                include_seen=include_seen,
+                include_shorts=include_shorts,
+                limit=limit,
+            )
+        except ToolError as e:
+            if session_notice:
+                raise ToolError(f"{session_notice} Searching instead failed too: {e}") from e
+            raise
+        notice = result.notice
+        if session_notice and (notice is None or session_notice not in notice):
+            notice = f"{notice} {session_notice}" if notice else session_notice
+        return UpNextList(
+            **result.model_dump(exclude={"notice"}),
+            notice=notice,
+            fallback=(
+                "YouTube's Up next could not be read, so these come from a YouTube search for "
+                "the video's title and channel."
+            ),
         )
 
     @mcp.tool(
@@ -491,6 +573,16 @@ def create_server(
         return found
 
     return mcp
+
+
+def _require_video_id(id_or_url: str) -> str:
+    video_id = parse_video_id(id_or_url)
+    if video_id is None:
+        raise ToolError(
+            f"{id_or_url!r} is not a YouTube video ID or URL. "
+            "Pass an 11-character ID or a watch, youtu.be or shorts URL."
+        )
+    return video_id
 
 
 def _watched_since_last_refresh(

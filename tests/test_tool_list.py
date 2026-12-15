@@ -125,3 +125,23 @@ async def test_get_taste_profile_is_read_only_closed_world_without_parameters(cl
     assert tool.input_schema.get("properties", {}) == {}
     assert tool.output_schema is not None
     assert set(tool.output_schema["properties"]) == {"channels", "topics", "notice"}
+
+
+async def test_get_up_next_is_read_only_with_filters_off_and_bounded_limit(client: Client):
+    tools = {t.name: t for t in await client.list_tools()}
+    tool = tools["get_up_next"]
+
+    assert tool.description
+    assert tool.annotations is not None
+    assert tool.annotations.read_only_hint is True
+    assert tool.annotations.destructive_hint is False
+    assert tool.annotations.open_world_hint is True
+    props = tool.input_schema["properties"]
+    assert props["video"]["description"]
+    assert props["include_seen"]["default"] is False
+    assert props["include_shorts"]["default"] is False
+    assert props["limit"]["default"] == 10
+    assert props["limit"]["maximum"] == 50
+    assert tool.input_schema["required"] == ["video"]
+    assert tool.output_schema is not None
+    assert set(tool.output_schema["properties"]) == {"items", "hint", "notice", "fallback"}

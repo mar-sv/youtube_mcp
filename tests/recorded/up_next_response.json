@@ -1,0 +1,1118 @@
+{
+ "responseContext": {
+  "mainAppWebResponseContext": {
+   "loggedOut": false
+  }
+ },
+ "currentVideoEndpoint": {
+  "watchEndpoint": {
+   "videoId": "dQw4w9WgXcQ"
+  }
+ },
+ "contents": {
+  "twoColumnWatchNextResults": {
+   "secondaryResults": {
+    "secondaryResults": {
+     "results": [
+      {
+       "lockupViewModel": {
+        "metadata": {
+         "lockupMetadataViewModel": {
+          "title": {
+           "content": "🎅 Top Christmas Songs 2027 🎄 Best Christmas Music Playlist | Merry Christmas & Holiday Hits"
+          },
+          "image": {
+           "decoratedAvatarViewModel": {
+            "avatar": {
+             "avatarViewModel": {
+              "image": {
+               "sources": [
+                {
+                 "url": "https://yt3.ggpht.com/na3l8rOhu4m_WMwyR5XYLtmEBebMNvIr965OmNNNGUGLGZvCnboUM7Q5XqBtdNCKo95s9uR7aA=s68-c-k-c0x00ffffff-no-rj",
+                 "width": 68,
+                 "height": 68
+                }
+               ]
+              },
+              "avatarImageSize": "AVATAR_SIZE_M"
+             }
+            },
+            "a11yLabel": "Go to channel Christmas Aura",
+            "rendererContext": {
+             "commandContext": {
+              "onTap": {
+               "innertubeCommand": {
+                "clickTrackingParams": "CMEBENTEDBgAIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
+                "commandMetadata": {
+                 "webCommandMetadata": {
+                  "url": "/@ChristmasAura-w2m",
+                  "webPageType": "WEB_PAGE_TYPE_CHANNEL",
+                  "rootVe": 3611,
+                  "apiUrl": "/youtubei/v1/browse"
+                 }
+                },
+                "browseEndpoint": {
+                 "browseId": "UCsxows30Euj0Ri7dzyj01IQ",
+                 "canonicalBaseUrl": "/@ChristmasAura-w2m"
+                }
+               }
+              }
+             }
+            }
+           }
+          },
+          "metadata": {
+           "contentMetadataViewModel": {
+            "metadataRows": [
+             {
+              "metadataParts": [
+               {
+                "text": {
+                 "content": "Christmas Aura"
+                }
+               }
+              ]
+             },
+             {
+              "metadataParts": [
+               {
+                "text": {
+                 "content": "11K"
+                },
+                "accessibilityLabel": "11 thousand views",
+                "leadingIcon": {
+                 "name": "PLAY_ARROW_OUTLINED",
+                 "height": 12,
+                 "width": 12,
+                 "marginEndToken": {
+                  "spacing": 2
+                 }
+                }
+               },
+               {
+                "text": {
+                 "content": "2w ago"
+                },
+                "accessibilityLabel": "2 weeks ago"
+               }
+              ]
+             }
+            ],
+            "delimiter": " "
+           }
+          },
+          "menuButton": {
+           "buttonViewModel": {
+            "iconName": "MORE_VERT",
+            "onTap": {
+             "innertubeCommand": {
+              "clickTrackingParams": "CMIBEPBbIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
+              "showSheetCommand": {
+               "panelLoadingStrategy": {
+                "inlineContent": {
+                 "sheetViewModel": {
+                  "content": {
+                   "listViewModel": {
+                    "listItems": [
+                     {
+                      "listItemViewModel": {
+                       "title": {
+                        "content": "Add to queue"
+                       },
+                       "leadingImage": {
+                        "sources": [
+                         {
+                          "clientResource": {
+                           "imageName": "ADD_TO_QUEUE_TAIL"
+                          }
+                         }
+                        ]
+                       },
+                       "rendererContext": {
+                        "loggingContext": {
+                         "loggingDirectives": {
+                          "trackingParams": "CMUBEP6YBBgAIhMI-cXP_pHVmAMVfsx7AB1JRDB_",
+                          "visibility": {
+                           "types": "12"
+                          }
+                         }
+                        },
+                        "commandContext": {
+                         "onTap": {
+                          "innertubeCommand": {
+                           "clickTrackingParams": "CMUBEP6YBBgAIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
+                           "commandMetadata": {
+                            "webCommandMetadata": {
+                             "sendPost": true
+                            }
+                           },
+                           "signalServiceEndpoint": {
+                            "signal": "CLIENT_SIGNAL",
+                            "actions": [
+                             {
+                              "clickTrackingParams": "CMUBEP6YBBgAIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
+                              "addToPlaylistCommand": {
+                               "openMiniplayer": true,
+                               "videoId": "iI2OLsmO8n0",
+                               "listType": "PLAYLIST_EDIT_LIST_TYPE_QUEUE",
+                               "onCreateListCommand": {
+                                "clickTrackingParams": "CMUBEP6YBBgAIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
+                                "commandMetadata": {
+                                 "webCommandMetadata": {
+                                  "sendPost": true,
+                                  "apiUrl": "/youtubei/v1/playlist/create"
+                                 }
+                                },
+                                "createPlaylistServiceEndpoint": {
+                                 "videoIds": [
+                                  "iI2OLsmO8n0"
+                                 ],
+                                 "params": "CAQ%3D"
+                                }
+                               },
+                               "videoIds": [
+                                "iI2OLsmO8n0"
+                               ],
+                               "videoCommand": {
+                                "clickTrackingParams": "CMUBEP6YBBgAIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
+                                "commandMetadata": {
+                                 "webCommandMetadata": {
+                                  "url": "/watch?v=iI2OLsmO8n0",
+                                  "webPageType": "WEB_PAGE_TYPE_WATCH",
+                                  "rootVe": 3832
+                                 }
+                                },
+                                "watchEndpoint": {
+                                 "videoId": "iI2OLsmO8n0"
+                                }
+                               }
+                              }
+                             }
+                            ]
+                           }
+                          }
+                         }
+                        }
+                       }
+                      }
+                     },
+                     {
+                      "listItemViewModel": {
+                       "title": {
+                        "content": "Save to playlist"
+                       },
+                       "leadingImage": {
+                        "sources": [
+                         {
+                          "clientResource": {
+                           "imageName": "BOOKMARK_BORDER"
+                          }
+                         }
+                        ]
+                       },
+                       "rendererContext": {
+                        "loggingContext": {
+                         "loggingDirectives": {
+                          "trackingParams": "CMQBEJSsCRgBIhMI-cXP_pHVmAMVfsx7AB1JRDB_",
+                          "visibility": {
+                           "types": "12"
+                          }
+                         }
+                        },
+                        "commandContext": {
+                         "onTap": {
+                          "innertubeCommand": {
+                           "clickTrackingParams": "CMQBEJSsCRgBIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
+                           "commandMetadata": {
+                            "webCommandMetadata": {
+                             "url": "https://accounts.google.com/ServiceLogin?service=youtube&uilel=3&passive=true&continue=https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26app%3Ddesktop%26hl%3Den&hl=en",
+                             "webPageType": "WEB_PAGE_TYPE_UNKNOWN",
+                             "rootVe": 83769
+                            }
+                           },
+                           "signInEndpoint": {
+                            "nextEndpoint": {
+                             "clickTrackingParams": "CMQBEJSsCRgBIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
+                             "showSheetCommand": {
+                              "panelLoadingStrategy": {
+                               "requestTemplate": {
+                                "panelId": "PAadd_to_playlist",
+                                "params": "-gYNCgtpSTJPTHNtTzhuMA%3D%3D"
+                               }
+                              }
+                             }
+                            }
+                           }
+                          }
+                         }
+                        }
+                       }
+                      }
+                     },
+                     {
+                      "listItemViewModel": {
+                       "title": {
+                        "content": "Share"
+                       },
+                       "leadingImage": {
+                        "sources": [
+                         {
+                          "clientResource": {
+                           "imageName": "SHARE"
+                          }
+                         }
+                        ]
+                       },
+                       "rendererContext": {
+                        "commandContext": {
+                         "onTap": {
+                          "innertubeCommand": {
+                           "clickTrackingParams": "CMIBEPBbIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
+                           "commandMetadata": {
+                            "webCommandMetadata": {
+                             "sendPost": true,
+                             "apiUrl": "/youtubei/v1/share/get_share_panel"
+                            }
+                           },
+                           "shareEntityServiceEndpoint": {
+                            "serializedShareEntity": "CgtpSTJPTHNtTzhuMA%3D%3D",
+                            "commands": [
+                             {
+                              "clickTrackingParams": "CMIBEPBbIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
+                              "openPopupAction": {
+                               "popup": {
+                                "unifiedSharePanelRenderer": {
+                                 "trackingParams": "CMMBEI5iIhMI-cXP_pHVmAMVfsx7AB1JRDB_",
+                                 "showLoadingSpinner": true
+                                }
+                               },
+                               "popupType": "DIALOG",
+                               "beReused": true
+                              }
+                             }
+                            ]
+                           }
+                          }
+                         }
+                        }
+                       }
+                      }
+                     }
+                    ]
+                   }
+                  }
+                 }
+                }
+               }
+              }
+             }
+            },
+            "accessibilityText": "More actions",
+            "style": "BUTTON_VIEW_MODEL_STYLE_MONO",
+            "trackingParams": "CMIBEPBbIhMI-cXP_pHVmAMVfsx7AB1JRDB_",
+            "type": "BUTTON_VIEW_MODEL_TYPE_TEXT",
+            "buttonSize": "BUTTON_VIEW_MODEL_SIZE_DEFAULT",
+            "state": "BUTTON_VIEW_MODEL_STATE_ACTIVE"
+           }
+          }
+         }
+        },
+        "contentId": "iI2OLsmO8n0",
+        "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+        "rendererContext": {
+         "loggingContext": {
+          "loggingDirectives": {
+           "trackingParams": "CMEBENTEDBgAIhMI-cXP_pHVmAMVfsx7AB1JRDB_",
+           "visibility": {
+            "types": "12"
+           }
+          }
+         },
+         "accessibilityContext": {
+          "label": "🎅 Top Christmas Songs 2027 🎄 Best Christmas Music Playlist | Merry Christmas & Holiday Hits 3 hours, 17 minutes"
+         },
+         "commandContext": {
+          "onTap": {
+           "innertubeCommand": {
+            "clickTrackingParams": "CMEBENTEDBgAIhMI-cXP_pHVmAMVfsx7AB1JRDB_MgdyZWxhdGVkSMS7ga29mI6GdZoBBQgBEPgdygEE0vVEpw==",
+            "commandMetadata": {
+             "webCommandMetadata": {
+              "url": "/watch?v=iI2OLsmO8n0&list=RDiI2OLsmO8n0&start_radio=1&pp=oAcB",
+              "webPageType": "WEB_PAGE_TYPE_WATCH",
+              "rootVe": 3832
+             }
+            },
+            "watchEndpoint": {
+             "videoId": "iI2OLsmO8n0",
+             "playlistId": "RDiI2OLsmO8n0",
+             "params": "wAEBuAUB",
+             "playerParams": "oAcB",
+             "nofollow": true,
+             "loggingContext": {
+              "vssLoggingContext": {
+               "serializedContextData": "Gg1SRGlJMk9Mc21POG4w"
+              }
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      },
+      {
+       "lockupViewModel": {
+        "metadata": {
+         "lockupMetadataViewModel": {
+          "title": {
+           "content": "Top Christmas Songs of All Time 2027🎄 Best Pop Christmas Hits 🎅🏼 Best Christmas Playlist"
+          },
+          "image": {
+           "decoratedAvatarViewModel": {
+            "avatar": {
+             "avatarViewModel": {
+              "image": {
+               "sources": [
+                {
+                 "url": "https://yt3.ggpht.com/S3WLeZzERfeot_IkGiJSM7jbOJf0S6eFqJ-1dFC-vwMxlA2-OkGzeqTMjWqKv91SPI1HKRXrZgg=s68-c-k-c0x00ffffff-no-rj",
+                 "width": 68,
+                 "height": 68
+                }
+               ]
+              },
+              "avatarImageSize": "AVATAR_SIZE_M"
+             }
+            },
+            "a11yLabel": "Go to channel Timeless Christmas Playlist",
+            "rendererContext": {
+             "commandContext": {
+              "onTap": {
+               "innertubeCommand": {
+                "clickTrackingParams": "CLwBENTEDBgBIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
+                "commandMetadata": {
+                 "webCommandMetadata": {
+                  "url": "/@TimelessChristmasSongs12",
+                  "webPageType": "WEB_PAGE_TYPE_CHANNEL",
+                  "rootVe": 3611,
+                  "apiUrl": "/youtubei/v1/browse"
+                 }
+                },
+                "browseEndpoint": {
+                 "browseId": "UCDeaepRx00OOzYXG9kIAfXw",
+                 "canonicalBaseUrl": "/@TimelessChristmasSongs12"
+                }
+               }
+              }
+             }
+            }
+           }
+          },
+          "metadata": {
+           "contentMetadataViewModel": {
+            "metadataRows": [
+             {
+              "metadataParts": [
+               {
+                "text": {
+                 "content": "Timeless Christmas Playlist"
+                }
+               }
+              ]
+             },
+             {
+              "metadataParts": [
+               {
+                "text": {
+                 "content": "29K"
+                },
+                "accessibilityLabel": "29 thousand views",
+                "leadingIcon": {
+                 "name": "PLAY_ARROW_OUTLINED",
+                 "height": 12,
+                 "width": 12,
+                 "marginEndToken": {
+                  "spacing": 2
+                 }
+                }
+               },
+               {
+                "text": {
+                 "content": "Streamed 6h ago"
+                },
+                "accessibilityLabel": "Streamed 6 hours ago"
+               }
+              ]
+             },
+             {
+              "badges": [
+               {
+                "badgeViewModel": {
+                 "badgeText": "New",
+                 "badgeStyle": "BADGE_DEFAULT",
+                 "trackingParams": "CLwBENTEDBgBIhMI-cXP_pHVmAMVfsx7AB1JRDB_"
+                }
+               }
+              ]
+             }
+            ],
+            "delimiter": " "
+           }
+          },
+          "menuButton": {
+           "buttonViewModel": {
+            "iconName": "MORE_VERT",
+            "onTap": {
+             "innertubeCommand": {
+              "clickTrackingParams": "CL0BEPBbIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
+              "showSheetCommand": {
+               "panelLoadingStrategy": {
+                "inlineContent": {
+                 "sheetViewModel": {
+                  "content": {
+                   "listViewModel": {
+                    "listItems": [
+                     {
+                      "listItemViewModel": {
+                       "title": {
+                        "content": "Add to queue"
+                       },
+                       "leadingImage": {
+                        "sources": [
+                         {
+                          "clientResource": {
+                           "imageName": "ADD_TO_QUEUE_TAIL"
+                          }
+                         }
+                        ]
+                       },
+                       "rendererContext": {
+                        "loggingContext": {
+                         "loggingDirectives": {
+                          "trackingParams": "CMABEP6YBBgAIhMI-cXP_pHVmAMVfsx7AB1JRDB_",
+                          "visibility": {
+                           "types": "12"
+                          }
+                         }
+                        },
+                        "commandContext": {
+                         "onTap": {
+                          "innertubeCommand": {
+                           "clickTrackingParams": "CMABEP6YBBgAIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
+                           "commandMetadata": {
+                            "webCommandMetadata": {
+                             "sendPost": true
+                            }
+                           },
+                           "signalServiceEndpoint": {
+                            "signal": "CLIENT_SIGNAL",
+                            "actions": [
+                             {
+                              "clickTrackingParams": "CMABEP6YBBgAIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
+                              "addToPlaylistCommand": {
+                               "openMiniplayer": true,
+                               "videoId": "bDCMDP-j0e8",
+                               "listType": "PLAYLIST_EDIT_LIST_TYPE_QUEUE",
+                               "onCreateListCommand": {
+                                "clickTrackingParams": "CMABEP6YBBgAIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
+                                "commandMetadata": {
+                                 "webCommandMetadata": {
+                                  "sendPost": true,
+                                  "apiUrl": "/youtubei/v1/playlist/create"
+                                 }
+                                },
+                                "createPlaylistServiceEndpoint": {
+                                 "videoIds": [
+                                  "bDCMDP-j0e8"
+                                 ],
+                                 "params": "CAQ%3D"
+                                }
+                               },
+                               "videoIds": [
+                                "bDCMDP-j0e8"
+                               ],
+                               "videoCommand": {
+                                "clickTrackingParams": "CMABEP6YBBgAIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
+                                "commandMetadata": {
+                                 "webCommandMetadata": {
+                                  "url": "/watch?v=bDCMDP-j0e8",
+                                  "webPageType": "WEB_PAGE_TYPE_WATCH",
+                                  "rootVe": 3832
+                                 }
+                                },
+                                "watchEndpoint": {
+                                 "videoId": "bDCMDP-j0e8"
+                                }
+                               }
+                              }
+                             }
+                            ]
+                           }
+                          }
+                         }
+                        }
+                       }
+                      }
+                     },
+                     {
+                      "listItemViewModel": {
+                       "title": {
+                        "content": "Save to playlist"
+                       },
+                       "leadingImage": {
+                        "sources": [
+                         {
+                          "clientResource": {
+                           "imageName": "BOOKMARK_BORDER"
+                          }
+                         }
+                        ]
+                       },
+                       "rendererContext": {
+                        "loggingContext": {
+                         "loggingDirectives": {
+                          "trackingParams": "CL8BEJSsCRgBIhMI-cXP_pHVmAMVfsx7AB1JRDB_",
+                          "visibility": {
+                           "types": "12"
+                          }
+                         }
+                        },
+                        "commandContext": {
+                         "onTap": {
+                          "innertubeCommand": {
+                           "clickTrackingParams": "CL8BEJSsCRgBIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
+                           "commandMetadata": {
+                            "webCommandMetadata": {
+                             "url": "https://accounts.google.com/ServiceLogin?service=youtube&uilel=3&passive=true&continue=https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26app%3Ddesktop%26hl%3Den&hl=en",
+                             "webPageType": "WEB_PAGE_TYPE_UNKNOWN",
+                             "rootVe": 83769
+                            }
+                           },
+                           "signInEndpoint": {
+                            "nextEndpoint": {
+                             "clickTrackingParams": "CL8BEJSsCRgBIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
+                             "showSheetCommand": {
+                              "panelLoadingStrategy": {
+                               "requestTemplate": {
+                                "panelId": "PAadd_to_playlist",
+                                "params": "-gYNCgtiRENNRFAtajBlOA%3D%3D"
+                               }
+                              }
+                             }
+                            }
+                           }
+                          }
+                         }
+                        }
+                       }
+                      }
+                     },
+                     {
+                      "listItemViewModel": {
+                       "title": {
+                        "content": "Share"
+                       },
+                       "leadingImage": {
+                        "sources": [
+                         {
+                          "clientResource": {
+                           "imageName": "SHARE"
+                          }
+                         }
+                        ]
+                       },
+                       "rendererContext": {
+                        "commandContext": {
+                         "onTap": {
+                          "innertubeCommand": {
+                           "clickTrackingParams": "CL0BEPBbIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
+                           "commandMetadata": {
+                            "webCommandMetadata": {
+                             "sendPost": true,
+                             "apiUrl": "/youtubei/v1/share/get_share_panel"
+                            }
+                           },
+                           "shareEntityServiceEndpoint": {
+                            "serializedShareEntity": "CgtiRENNRFAtajBlOA%3D%3D",
+                            "commands": [
+                             {
+                              "clickTrackingParams": "CL0BEPBbIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
+                              "openPopupAction": {
+                               "popup": {
+                                "unifiedSharePanelRenderer": {
+                                 "trackingParams": "CL4BEI5iIhMI-cXP_pHVmAMVfsx7AB1JRDB_",
+                                 "showLoadingSpinner": true
+                                }
+                               },
+                               "popupType": "DIALOG",
+                               "beReused": true
+                              }
+                             }
+                            ]
+                           }
+                          }
+                         }
+                        }
+                       }
+                      }
+                     }
+                    ]
+                   }
+                  }
+                 }
+                }
+               }
+              }
+             }
+            },
+            "accessibilityText": "More actions",
+            "style": "BUTTON_VIEW_MODEL_STYLE_MONO",
+            "trackingParams": "CL0BEPBbIhMI-cXP_pHVmAMVfsx7AB1JRDB_",
+            "type": "BUTTON_VIEW_MODEL_TYPE_TEXT",
+            "buttonSize": "BUTTON_VIEW_MODEL_SIZE_DEFAULT",
+            "state": "BUTTON_VIEW_MODEL_STATE_ACTIVE"
+           }
+          }
+         }
+        },
+        "contentId": "bDCMDP-j0e8",
+        "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+        "rendererContext": {
+         "loggingContext": {
+          "loggingDirectives": {
+           "trackingParams": "CLwBENTEDBgBIhMI-cXP_pHVmAMVfsx7AB1JRDB_",
+           "visibility": {
+            "types": "12"
+           }
+          }
+         },
+         "accessibilityContext": {
+          "label": "Top Christmas Songs of All Time 2027🎄 Best Pop Christmas Hits 🎅🏼 Best Christmas Playlist 3 hours, 5 minutes"
+         },
+         "commandContext": {
+          "onTap": {
+           "innertubeCommand": {
+            "clickTrackingParams": "CLwBENTEDBgBIhMI-cXP_pHVmAMVfsx7AB1JRDB_MgdyZWxhdGVkSMS7ga29mI6GdZoBBQgBEPgdygEE0vVEpw==",
+            "commandMetadata": {
+             "webCommandMetadata": {
+              "url": "/watch?v=bDCMDP-j0e8",
+              "webPageType": "WEB_PAGE_TYPE_WATCH",
+              "rootVe": 3832
+             }
+            },
+            "watchEndpoint": {
+             "videoId": "bDCMDP-j0e8",
+             "params": "0gYaEhgaBgoCZW4QASIGCgJlbhABKgYKAmVuEAE%3D",
+             "nofollow": true
+            }
+           }
+          }
+         }
+        }
+       }
+      },
+      {
+       "reelShelfRenderer": {
+        "title": {
+         "runs": [
+          {
+           "text": "Shorts"
+          }
+         ]
+        },
+        "items": [
+         {
+          "shortsLockupViewModel": {
+           "entityId": "shorts-shelf-item-Sh0rtVid001",
+           "accessibilityText": "A short clip",
+           "onTap": {
+            "innertubeCommand": {
+             "commandMetadata": {
+              "webCommandMetadata": {
+               "url": "/shorts/Sh0rtVid001",
+               "webPageType": "WEB_PAGE_TYPE_SHORTS"
+              }
+             },
+             "reelWatchEndpoint": {
+              "videoId": "Sh0rtVid001"
+             }
+            }
+           }
+          }
+         }
+        ]
+       }
+      },
+      {
+       "lockupViewModel": {
+        "metadata": {
+         "lockupMetadataViewModel": {
+          "title": {
+           "content": "70s Road Trip Mix Golden Oldies and Greatest Hits Ultimate 70s Highway Classics 2026 Remastered"
+          },
+          "image": {
+           "decoratedAvatarViewModel": {
+            "avatar": {
+             "avatarViewModel": {
+              "image": {
+               "sources": [
+                {
+                 "url": "https://yt3.ggpht.com/H_dG8Jk5hOEIQUx9Z8Ltt8k_aT8RNhmrHkFMkM0iqNRDklfQVXY0Mho1Iul9G9r-lvtWfYVKtw=s68-c-k-c0x00ffffff-no-rj",
+                 "width": 68,
+                 "height": 68
+                }
+               ]
+              },
+              "avatarImageSize": "AVATAR_SIZE_M"
+             }
+            },
+            "a11yLabel": "Go to channel Highway Echoes 70s",
+            "rendererContext": {
+             "commandContext": {
+              "onTap": {
+               "innertubeCommand": {
+                "clickTrackingParams": "CLcBENTEDBgCIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
+                "commandMetadata": {
+                 "webCommandMetadata": {
+                  "url": "/@HighwayEchoes70s",
+                  "webPageType": "WEB_PAGE_TYPE_CHANNEL",
+                  "rootVe": 3611,
+                  "apiUrl": "/youtubei/v1/browse"
+                 }
+                },
+                "browseEndpoint": {
+                 "browseId": "UC4ylp1YdK73WLXiEQwaUh9w",
+                 "canonicalBaseUrl": "/@HighwayEchoes70s"
+                }
+               }
+              }
+             }
+            }
+           }
+          },
+          "metadata": {
+           "contentMetadataViewModel": {
+            "metadataRows": [
+             {
+              "metadataParts": [
+               {
+                "text": {
+                 "content": "Highway Echoes 70s"
+                }
+               }
+              ]
+             },
+             {
+              "metadataParts": [
+               {
+                "text": {
+                 "content": "7"
+                },
+                "accessibilityLabel": "7 views",
+                "leadingIcon": {
+                 "name": "PLAY_ARROW_OUTLINED",
+                 "height": 12,
+                 "width": 12,
+                 "marginEndToken": {
+                  "spacing": 2
+                 }
+                }
+               },
+               {
+                "text": {
+                 "content": "Streamed 10h ago"
+                },
+                "accessibilityLabel": "Streamed 10 hours ago"
+               }
+              ]
+             },
+             {
+              "badges": [
+               {
+                "badgeViewModel": {
+                 "badgeText": "New",
+                 "badgeStyle": "BADGE_DEFAULT",
+                 "trackingParams": "CLcBENTEDBgCIhMI-cXP_pHVmAMVfsx7AB1JRDB_"
+                }
+               }
+              ]
+             }
+            ],
+            "delimiter": " "
+           }
+          },
+          "menuButton": {
+           "buttonViewModel": {
+            "iconName": "MORE_VERT",
+            "onTap": {
+             "innertubeCommand": {
+              "clickTrackingParams": "CLgBEPBbIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
+              "showSheetCommand": {
+               "panelLoadingStrategy": {
+                "inlineContent": {
+                 "sheetViewModel": {
+                  "content": {
+                   "listViewModel": {
+                    "listItems": [
+                     {
+                      "listItemViewModel": {
+                       "title": {
+                        "content": "Add to queue"
+                       },
+                       "leadingImage": {
+                        "sources": [
+                         {
+                          "clientResource": {
+                           "imageName": "ADD_TO_QUEUE_TAIL"
+                          }
+                         }
+                        ]
+                       },
+                       "rendererContext": {
+                        "loggingContext": {
+                         "loggingDirectives": {
+                          "trackingParams": "CLsBEP6YBBgAIhMI-cXP_pHVmAMVfsx7AB1JRDB_",
+                          "visibility": {
+                           "types": "12"
+                          }
+                         }
+                        },
+                        "commandContext": {
+                         "onTap": {
+                          "innertubeCommand": {
+                           "clickTrackingParams": "CLsBEP6YBBgAIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
+                           "commandMetadata": {
+                            "webCommandMetadata": {
+                             "sendPost": true
+                            }
+                           },
+                           "signalServiceEndpoint": {
+                            "signal": "CLIENT_SIGNAL",
+                            "actions": [
+                             {
+                              "clickTrackingParams": "CLsBEP6YBBgAIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
+                              "addToPlaylistCommand": {
+                               "openMiniplayer": true,
+                               "videoId": "7TnayC0imNQ",
+                               "listType": "PLAYLIST_EDIT_LIST_TYPE_QUEUE",
+                               "onCreateListCommand": {
+                                "clickTrackingParams": "CLsBEP6YBBgAIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
+                                "commandMetadata": {
+                                 "webCommandMetadata": {
+                                  "sendPost": true,
+                                  "apiUrl": "/youtubei/v1/playlist/create"
+                                 }
+                                },
+                                "createPlaylistServiceEndpoint": {
+                                 "videoIds": [
+                                  "7TnayC0imNQ"
+                                 ],
+                                 "params": "CAQ%3D"
+                                }
+                               },
+                               "videoIds": [
+                                "7TnayC0imNQ"
+                               ],
+                               "videoCommand": {
+                                "clickTrackingParams": "CLsBEP6YBBgAIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
+                                "commandMetadata": {
+                                 "webCommandMetadata": {
+                                  "url": "/watch?v=7TnayC0imNQ",
+                                  "webPageType": "WEB_PAGE_TYPE_WATCH",
+                                  "rootVe": 3832
+                                 }
+                                },
+                                "watchEndpoint": {
+                                 "videoId": "7TnayC0imNQ"
+                                }
+                               }
+                              }
+                             }
+                            ]
+                           }
+                          }
+                         }
+                        }
+                       }
+                      }
+                     },
+                     {
+                      "listItemViewModel": {
+                       "title": {
+                        "content": "Save to playlist"
+                       },
+                       "leadingImage": {
+                        "sources": [
+                         {
+                          "clientResource": {
+                           "imageName": "BOOKMARK_BORDER"
+                          }
+                         }
+                        ]
+                       },
+                       "rendererContext": {
+                        "loggingContext": {
+                         "loggingDirectives": {
+                          "trackingParams": "CLoBEJSsCRgBIhMI-cXP_pHVmAMVfsx7AB1JRDB_",
+                          "visibility": {
+                           "types": "12"
+                          }
+                         }
+                        },
+                        "commandContext": {
+                         "onTap": {
+                          "innertubeCommand": {
+                           "clickTrackingParams": "CLoBEJSsCRgBIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
+                           "commandMetadata": {
+                            "webCommandMetadata": {
+                             "url": "https://accounts.google.com/ServiceLogin?service=youtube&uilel=3&passive=true&continue=https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26app%3Ddesktop%26hl%3Den&hl=en",
+                             "webPageType": "WEB_PAGE_TYPE_UNKNOWN",
+                             "rootVe": 83769
+                            }
+                           },
+                           "signInEndpoint": {
+                            "nextEndpoint": {
+                             "clickTrackingParams": "CLoBEJSsCRgBIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
+                             "showSheetCommand": {
+                              "panelLoadingStrategy": {
+                               "requestTemplate": {
+                                "panelId": "PAadd_to_playlist",
+                                "params": "-gYNCgs3VG5heUMwaW1OUQ%3D%3D"
+                               }
+                              }
+                             }
+                            }
+                           }
+                          }
+                         }
+                        }
+                       }
+                      }
+                     },
+                     {
+                      "listItemViewModel": {
+                       "title": {
+                        "content": "Share"
+                       },
+                       "leadingImage": {
+                        "sources": [
+                         {
+                          "clientResource": {
+                           "imageName": "SHARE"
+                          }
+                         }
+                        ]
+                       },
+                       "rendererContext": {
+                        "commandContext": {
+                         "onTap": {
+                          "innertubeCommand": {
+                           "clickTrackingParams": "CLgBEPBbIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
+                           "commandMetadata": {
+                            "webCommandMetadata": {
+                             "sendPost": true,
+                             "apiUrl": "/youtubei/v1/share/get_share_panel"
+                            }
+                           },
+                           "shareEntityServiceEndpoint": {
+                            "serializedShareEntity": "Cgs3VG5heUMwaW1OUQ%3D%3D",
+                            "commands": [
+                             {
+                              "clickTrackingParams": "CLgBEPBbIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
+                              "openPopupAction": {
+                               "popup": {
+                                "unifiedSharePanelRenderer": {
+                                 "trackingParams": "CLkBEI5iIhMI-cXP_pHVmAMVfsx7AB1JRDB_",
+                                 "showLoadingSpinner": true
+                                }
+                               },
+                               "popupType": "DIALOG",
+                               "beReused": true
+                              }
+                             }
+                            ]
+                           }
+                          }
+                         }
+                        }
+                       }
+                      }
+                     }
+                    ]
+                   }
+                  }
+                 }
+                }
+               }
+              }
+             }
+            },
+            "accessibilityText": "More actions",
+            "style": "BUTTON_VIEW_MODEL_STYLE_MONO",
+            "trackingParams": "CLgBEPBbIhMI-cXP_pHVmAMVfsx7AB1JRDB_",
+            "type": "BUTTON_VIEW_MODEL_TYPE_TEXT",
+            "buttonSize": "BUTTON_VIEW_MODEL_SIZE_DEFAULT",
+            "state": "BUTTON_VIEW_MODEL_STATE_ACTIVE"
+           }
+          }
+         }
+        },
+        "contentId": "7TnayC0imNQ",
+        "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+        "rendererContext": {
+         "loggingContext": {
+          "loggingDirectives": {
+           "trackingParams": "CLcBENTEDBgCIhMI-cXP_pHVmAMVfsx7AB1JRDB_",
+           "visibility": {
+            "types": "12"
+           }
+          }
+         },
+         "accessibilityContext": {
+          "label": "70s Road Trip Mix Golden Oldies and Greatest Hits Ultimate 70s Highway Classics 2026 Remastered 44 minutes"
+         },
+         "commandContext": {
+          "onTap": {
+           "innertubeCommand": {
+            "clickTrackingParams": "CLcBENTEDBgCIhMI-cXP_pHVmAMVfsx7AB1JRDB_MgdyZWxhdGVkSMS7ga29mI6GdZoBBQgBEPgdygEE0vVEpw==",
+            "commandMetadata": {
+             "webCommandMetadata": {
+              "url": "/watch?v=7TnayC0imNQ&list=RD7TnayC0imNQ&start_radio=1&pp=oAcB",
+              "webPageType": "WEB_PAGE_TYPE_WATCH",
+              "rootVe": 3832
+             }
+            },
+            "watchEndpoint": {
+             "videoId": "7TnayC0imNQ",
+             "playlistId": "RD7TnayC0imNQ",
+             "params": "wAEBuAUB",
+             "playerParams": "oAcB",
+             "nofollow": true,
+             "loggingContext": {
+              "vssLoggingContext": {
+               "serializedContextData": "Gg1SRDdUbmF5QzBpbU5R"
+              }
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      },
+      {
+       "lockupViewModel": {
+        "contentId": "PLxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "contentType": "LOCKUP_CONTENT_TYPE_PLAYLIST"
+       }
+      },
+      {
+       "continuationItemRenderer": {
+        "trigger": "CONTINUATION_TRIGGER_ON_ITEM_SHOWN"
+       }
+      }
+     ]
+    }
+   }
+  }
+ }
+}

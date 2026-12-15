@@ -4,7 +4,7 @@ from collections.abc import Generator, Iterable, Iterator
 from datetime import UTC, datetime, timedelta
 
 from youtube_mcp.data_api import DataApiError, VideoDetails
-from youtube_mcp.session import HistoryEntry, SessionExpired
+from youtube_mcp.session import HistoryEntry, SessionExpired, UpNextEntry
 
 
 class FakeDataApi:
@@ -45,6 +45,10 @@ class FakeSession:
         self.liked = list(liked)
         self.home: list[HistoryEntry] = []
         self.expired = False
+        self.up_next_lists: dict[str, list[UpNextEntry]] = {}
+        """Up next per video ID; a video missing here has an empty Up next."""
+        self.up_next_error: Exception | None = None
+        self.up_next_reads: list[str] = []
         self.history_reads = 0
         self.liked_reads = 0
         self.entries_read = 0
@@ -70,6 +74,14 @@ class FakeSession:
         if self.expired:
             raise SessionExpired()
         yield from self.liked
+
+    def up_next(self, video_id: str) -> list[UpNextEntry]:
+        self.up_next_reads.append(video_id)
+        if self.expired:
+            raise SessionExpired()
+        if self.up_next_error:
+            raise self.up_next_error
+        return list(self.up_next_lists.get(video_id, []))
 
     def home_feed(self) -> Generator[HistoryEntry]:
         if self.expired:
@@ -122,3 +134,7 @@ RICK = VideoDetails(
     description="The official video.",
     duration_seconds=213,
 )
+
+
+def up_next(id: str, *, short: bool = False) -> UpNextEntry:
+    return UpNextEntry(id=id, short=short)

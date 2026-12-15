@@ -25,6 +25,18 @@ class HistoryEntry(BaseModel):
     music_play: bool
 
 
+class UpNextEntry(BaseModel):
+    """One video in a video's Up next list."""
+
+    id: str
+    short: bool
+    """Linked as a /shorts/ URL, so a Short whatever its duration."""
+
+
+class UpNextUnavailable(Exception):
+    """YouTube's internal Up next endpoint failed or answered in a shape we can't read."""
+
+
 class SessionUnavailable(Exception):
     """The YouTube session can't be used; the message says how to fix it."""
 
@@ -75,6 +87,16 @@ class YouTubeSession(Protocol):
         """
         ...
 
+    def up_next(self, video_id: str) -> list[UpNextEntry]:
+        """YouTube's personalised Up next list for a video, best first.
+
+        Raises SessionUnavailable when the session can't be used (no YouTube login in the
+        cookies, or a logged-out answer), and UpNextUnavailable when the endpoint fails or
+        can't be read. Other exceptions (bugs, or a yt-dlp change outside YoutubeDLError)
+        may escape; callers that fall back should catch broadly.
+        """
+        ...
+
 
 _ID = re.compile(r"[A-Za-z0-9_-]{11}")
 _AUTH_ERROR = re.compile(r"log ?in|sign in|cookies|authenticat", re.IGNORECASE)
@@ -102,6 +124,24 @@ class FirefoxSession:
         # yt-dlp serves ':ytrec' without a login, as a generic logged-out feed.
         return self._entries(":ytrec", check_login=True)
 
+    def up_next(self, video_id: str) -> list[UpNextEntry]:
+        try:
+            logger = _YtDlpLogger()
+            with self._ydl_class(self._params(logger)) as ydl:
+                # yt-dlp's Youtube extractor signs internal API calls with the session cookies.
+                youtube: Any = ydl.get_info_extractor("Youtube")
+                # Sets PREF (hl/tz) like the other feeds and arms yt-dlp's rotated-cookies check.
+                youtube.initialize()
+                # yt-dlp's login test: LOGIN_INFO and a SAPISID cookie for youtube.com.
+                if not youtube.is_authenticated:
+                    raise SessionExpired()
+                response = youtube._call_api("next", {"videoId": video_id}, video_id)
+            logger.raise_if_cookies_rejected()
+        except YoutubeDLError as e:
+            self._raise_if_session_error(e)
+            raise UpNextUnavailable(f"The Up next request failed: {e}") from e
+        return _up_next_entries(response)
+
     def _entries(self, feed: str, *, check_login: bool = False) -> Generator[HistoryEntry]:
         """Video entries of a feed keyword, with yt-dlp errors mapped to SessionUnavailable.
 
@@ -113,23 +153,29 @@ class FirefoxSession:
                 if entry := _history_entry(raw):
                     yield entry
         except YoutubeDLError as e:
-            if _caused_by_cookie_loading(e):
-                raise CookiesUnavailable(self._profile) from e
-            if _AUTH_ERROR.search(str(e)):
-                raise SessionExpired() from e
+            self._raise_if_session_error(e)
             raise
 
-    def _feed(self, feed: str, check_login: bool) -> Iterator[dict[str, Any]]:
-        """The flat entries of a yt-dlp feed keyword such as ':ythis', fetched lazily."""
-        logger = _YtDlpLogger()
-        params: _Params = {
+    def _raise_if_session_error(self, error: YoutubeDLError) -> None:
+        """Raise the SessionUnavailable that `error` means, if any."""
+        if _caused_by_cookie_loading(error):
+            raise CookiesUnavailable(self._profile) from error
+        if _AUTH_ERROR.search(str(error)):
+            raise SessionExpired() from error
+
+    def _params(self, logger: "_YtDlpLogger") -> "_Params":
+        return {
             "quiet": True,
             "noprogress": True,
             "logger": logger,
             "extract_flat": "in_playlist",
             "cookiesfrombrowser": ("firefox", self._profile) if self._profile else ("firefox",),
         }
-        with self._ydl_class(params) as ydl:
+
+    def _feed(self, feed: str, check_login: bool) -> Iterator[dict[str, Any]]:
+        """The flat entries of a yt-dlp feed keyword such as ':ythis', fetched lazily."""
+        logger = _YtDlpLogger()
+        with self._ydl_class(self._params(logger)) as ydl:
             # yt-dlp's login test: LOGIN_INFO and a SAPISID cookie for youtube.com.
             if check_login and not ydl.get_info_extractor("YoutubeTab").is_authenticated:
                 raise SessionExpired()
@@ -164,6 +210,79 @@ def _caused_by_cookie_loading(error: BaseException) -> bool:
         exc_info = getattr(e, "exc_info", None)
         todo += [e.__cause__, e.__context__, exc_info[1] if exc_info else None]
     return False
+
+
+def _up_next_entries(response: Any) -> list[UpNextEntry]:
+    """The videos in an internal `next` endpoint response, best first.
+
+    Raises SessionExpired when YouTube answered as to a logged-out visitor (not
+    personalised), and UpNextUnavailable when the response has no readable Up next.
+    """
+    context = _get(response, "responseContext", "mainAppWebResponseContext")
+    if isinstance(context, dict) and context.get("loggedOut"):
+        raise SessionExpired()
+    results = _get(
+        response, "contents", "twoColumnWatchNextResults", "secondaryResults", "secondaryResults",
+        "results",
+    )  # fmt: skip
+    if not isinstance(results, list):
+        raise UpNextUnavailable("The Up next response has no results list.")
+    entries: dict[str, UpNextEntry] = {}
+    for found in _videos_in(results):
+        entries.setdefault(found.id, found)
+    if not entries:
+        raise UpNextUnavailable("The Up next response lists no videos.")
+    return list(entries.values())
+
+
+def _videos_in(node: Any) -> Iterator[UpNextEntry]:
+    """Videos rendered anywhere in `node`, in order: video lockups (current layout),
+    compact video renderers (older layout) and Shorts (shelf items, linked as /shorts/)."""
+    if isinstance(node, list):
+        for item in node:
+            yield from _videos_in(item)
+        return
+    if not isinstance(node, dict):
+        return
+    for key, value in node.items():
+        if not isinstance(value, dict):
+            yield from _videos_in(value)
+            continue
+        if key == "lockupViewModel":
+            if value.get("contentType") == "LOCKUP_CONTENT_TYPE_VIDEO":
+                command = _get(value, "rendererContext", "commandContext", "onTap",
+                               "innertubeCommand")  # fmt: skip
+                yield from _video(value.get("contentId"), short=_is_shorts_command(command))
+        elif key == "compactVideoRenderer":
+            yield from _video(value.get("videoId"), short=False)
+        elif key == "shortsLockupViewModel":
+            command = _get(value, "onTap", "innertubeCommand")
+            yield from _video(_get(command, "reelWatchEndpoint", "videoId"), short=True)
+        elif key == "reelItemRenderer":
+            yield from _video(value.get("videoId"), short=True)
+        else:
+            yield from _videos_in(value)
+
+
+def _video(video_id: Any, *, short: bool) -> Iterator[UpNextEntry]:
+    if isinstance(video_id, str) and _ID.fullmatch(video_id):
+        yield UpNextEntry(id=video_id, short=short)
+
+
+def _is_shorts_command(command: Any) -> bool:
+    url = _get(command, "commandMetadata", "webCommandMetadata", "url")
+    return _get(command, "reelWatchEndpoint") is not None or (
+        isinstance(url, str) and url.startswith("/shorts/")
+    )
+
+
+def _get(node: Any, *path: str) -> Any:
+    """`node[path[0]][path[1]]...`, or None where the path doesn't exist."""
+    for key in path:
+        if not isinstance(node, dict):
+            return None
+        node = node.get(key)
+    return node
 
 
 def _history_entry(raw: dict[str, Any]) -> HistoryEntry | None:
