@@ -186,6 +186,11 @@ class Store:
         with self._lock, self._db:
             (before,) = self._db.execute("SELECT count(*) FROM watch_history").fetchone()
             for row in rows:
+                old = self._db.execute(
+                    "SELECT channel, duration_seconds FROM watch_history WHERE id = ?", (row[0],)
+                ).fetchone()
+                if old:
+                    row = _keep_known(row, old)
                 self._db.execute("DELETE FROM watch_history WHERE id = ?", (row[0],))
                 self._db.execute(
                     "INSERT INTO watch_history "
@@ -231,9 +236,13 @@ class Store:
                 "FROM watch_history ORDER BY seq"
             ).fetchall()
             old_watched_at = {row[0]: row[5] for row in old}
+            old_known = {row[0]: (row[2], row[4]) for row in old}
             kept = [row for row in old if row[0] not in feed_ids]
             rows = kept + [
-                (*r[:5], old_watched_at.get(r[0], watched_at.isoformat()), *r[5:]) for r in new_rows
+                (*r[:5], old_watched_at.get(r[0], watched_at.isoformat()), *r[5:])
+                for r in (
+                    _keep_known(r, old_known[r[0]]) if r[0] in old_known else r for r in new_rows
+                )
             ]
             self._db.execute("DELETE FROM watch_history")
             self._db.executemany(
@@ -366,3 +375,12 @@ def _columns(prefix: str = "") -> str:
 
 def _watched(row: Sequence[object]) -> Watched:
     return Watched.model_validate(dict(zip(_WATCHED_KEYS, row, strict=True)))
+
+
+def _keep_known(row: tuple, stored: tuple) -> tuple:
+    """`row` (id, title, channel, url, duration_seconds, ...) with a blank channel or unknown
+    duration taken from the `stored` (channel, duration_seconds) instead. Shorts shelf items
+    name neither, and must not blank what an earlier read found."""
+    channel = row[2] or stored[0]
+    duration = row[4] if row[4] is not None else stored[1]
+    return (row[0], row[1], channel, row[3], duration, *row[5:])

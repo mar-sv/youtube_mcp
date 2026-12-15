@@ -167,9 +167,7 @@ def create_server(
         feed: list[tuple[HistoryEntry, StoredWatch | None]] = []
         ids: set[str] = set()
         stored_run = 0
-        read_any = False
         for entry in session.watch_history():
-            read_any = True
             if entry.music_play or entry.id in ids:
                 continue
             ids.add(entry.id)
@@ -178,9 +176,8 @@ def create_server(
             stored_run = stored_run + 1 if stored is not None else 0
             if not backfill and stored_run >= STOP_AFTER_STORED:
                 break
-        if not read_any and store.count_watched():
-            # The feed is never empty once something was watched: the session is logged out.
-            raise SessionExpired()
+        # An empty feed is a cleared or paused Watch history: the session adapter reports
+        # logged-out answers itself. Stored entries are kept either way.
         now = clock()
         if backfill:
             added = store.backfill_watched([e for e, _ in feed], watched_at=now)

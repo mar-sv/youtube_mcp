@@ -218,3 +218,33 @@ async def test_entry_the_backfill_left_without_a_watch_day_takes_one_when_the_fe
         ("aaaaaaaaaaa", "Chan A", "2025-12-31"),
         ("old00000000", "Chan", "2025-12-30"),
     ]
+
+
+async def test_backfill_from_a_cleared_history_keeps_stored_entries_and_completes(
+    make_server: MakeServer, session: FakeSession, tmp_path: Path, clock: FakeClock
+):
+    """A cleared Watch history on YouTube reads as an empty feed: not an expired session."""
+    legacy_store(tmp_path / "youtube_mcp.db", ["aaaaaaaaaaa", "bbbbbbbbbbb"])
+    async with Client(make_server()) as c:
+        await c.call_tool("refresh", {})
+
+    assert [i for i, _, _ in stored(tmp_path)] == ["aaaaaaaaaaa", "bbbbbbbbbbb"]
+    assert Store(tmp_path / "youtube_mcp.db").watch_history_backfilled()
+
+
+async def test_backfill_keeps_a_stored_channel_the_feed_entry_lacks(
+    make_server: MakeServer, session: FakeSession, tmp_path: Path
+):
+    """Shorts shelf items name no channel; the backfill must not blank a known one."""
+    path = tmp_path / "youtube_mcp.db"
+    legacy_store(path, ["shortvideo1"])
+    db = sqlite3.connect(path)
+    with db:
+        db.execute("UPDATE watch_history SET channel = 'Chan S'")
+        db.execute("INSERT INTO watch_history_fts (watch_history_fts) VALUES ('rebuild')")
+    db.close()
+    session.watch(entry("shortvideo1", "A short", "", watch_day=DAY2, short=True))
+    async with Client(make_server()) as c:
+        await c.call_tool("refresh", {})
+
+    assert stored(tmp_path) == [("shortvideo1", "Chan S", DAY2.isoformat())]
