@@ -27,8 +27,8 @@ are left out of the Watch history. Video details and searches use the YouTube Da
 - **Later refreshes** stop after 20 videos in a row that are already stored (about one feed page),
   not at the first stored one: a rewatch puts an old video on top of the feed, above videos watched
   since the last refresh, and stopping there would lose them. Rewatched videos move to the top.
-- `watched_at` is when a refresh first saw the entry (or saw it rewatched); YouTube's feed carries
-  no watch time, so everything from the first import shares the import time.
+- `search_history` returns `watched_on`, the **Watch day** of the latest watch (YouTube gives days, not
+  times), or null when unknown. The taste profile's `last_seen` per channel is its latest Watch day.
 - Each refresh replaces the stored Liked videos with the whole Liked videos feed, so unliked
   videos disappear.
 - If an automatic refresh fails (for example an expired session), tools serve stored data with a

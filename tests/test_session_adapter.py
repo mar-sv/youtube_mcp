@@ -167,7 +167,7 @@ async def test_imports_recorded_history_feed(make_server: MakeServer):
             "title": "Crust of Rust: async/await",
             "channel": "Jon Gjengset",
             "url": "https://www.youtube.com/watch?v=8KkKuTCFvzI",
-            "watched_at": "2026-01-01T00:00:00Z",
+            "watched_on": None,
         }
     ]
     assert short.structured_content is not None

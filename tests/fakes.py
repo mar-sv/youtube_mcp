@@ -1,7 +1,7 @@
 """Fakes for the external adapters, used by tests through the MCP interface."""
 
 from collections.abc import Generator, Iterable, Iterator
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 from youtube_mcp.data_api import DataApiError, VideoDetails
 from youtube_mcp.session import HistoryEntry, SessionExpired, UpNextEntry, UpNextUnavailable
@@ -104,15 +104,24 @@ class FakeClock:
 
 
 def entry(
-    id: str, title: str, channel: str = "Some Channel", *, music_play: bool = False
+    id: str,
+    title: str,
+    channel: str = "Some Channel",
+    *,
+    music_play: bool = False,
+    watch_day: date | None = None,
+    short: bool = False,
 ) -> HistoryEntry:
+    """A feed entry. A `short` one is linked as /shorts/ and lasts 30 seconds."""
     return HistoryEntry(
         id=id,
         title=title,
         channel=channel,
-        url=f"https://www.youtube.com/watch?v={id}",
-        duration_seconds=600,
+        url=f"https://www.youtube.com/{'shorts/' if short else 'watch?v='}{id}",
+        duration_seconds=30 if short else 600,
         music_play=music_play,
+        watch_day=watch_day,
+        short=short,
     )
 
 

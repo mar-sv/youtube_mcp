@@ -1,7 +1,10 @@
 """Watch history: refresh and search_history through the MCP interface."""
 
 import asyncio
+import sqlite3
 from collections.abc import Iterator
+from datetime import date
+from pathlib import Path
 
 import pytest
 from fastmcp import Client
@@ -12,6 +15,8 @@ from tests.fakes import FakeClock, FakeSession, entry
 from youtube_mcp.session import HistoryEntry
 
 NO_LIKES = {"liked_added": 0, "liked_removed": 0, "liked_total": 0}
+DAY1 = date(2026, 1, 1)
+DAY2 = date(2026, 1, 2)
 
 
 async def search(c: Client, query: str, **args: object) -> dict:
@@ -25,11 +30,14 @@ async def test_refresh_imports_history_and_search_finds_it(
 ):
     session.watch(
         entry("aaaaaaaaaaa", "Rust ownership explained", "No Boilerplate"),
-        entry("bbbbbbbbbbb", "Sourdough for beginners", "Joshua Weissman"),
+        entry(
+            "bbbbbbbbbbb", "Sourdough for beginners", "Joshua Weissman", watch_day=date(2025, 12, 8)
+        ),
     )
     async with Client(make_server()) as c:
         await c.call_tool("refresh", {})
         found = await search(c, "sourdough")
+        no_day = await search(c, "rust")
 
     assert found["items"] == [
         {
@@ -37,9 +45,10 @@ async def test_refresh_imports_history_and_search_finds_it(
             "title": "Sourdough for beginners",
             "channel": "Joshua Weissman",
             "url": "https://www.youtube.com/watch?v=bbbbbbbbbbb",
-            "watched_at": "2026-01-01T00:00:00Z",
+            "watched_on": "2025-12-08",
         }
     ]
+    assert no_day["items"][0]["watched_on"] is None
 
 
 async def test_later_refresh_stops_after_twenty_stored_entries_without_duplicates(
@@ -73,22 +82,22 @@ async def test_later_refresh_stops_after_twenty_stored_entries_without_duplicate
     assert session.entries_read == (1 + 20) + 20  # new + a stored run, then just a stored run
     ids = [i["id"] for i in found["items"]]
     assert len(ids) == len(set(ids)) == 31
-    watched = {i["id"]: i["watched_at"] for i in found["items"]}
-    assert watched["newvideo001"] == "2026-01-01T00:05:00Z"
-    assert watched["old00000000"] == "2026-01-01T00:00:00Z"
 
 
 async def test_rewatch_does_not_hide_videos_watched_before_it(
     make_server: MakeServer, session: FakeSession, clock: FakeClock
 ):
-    a = entry("aaaaaaaaaaa", "Talk alpha")
-    session.watch(a, *(entry(f"old{n:08d}", f"Old {n}") for n in range(25)))
+    a = entry("aaaaaaaaaaa", "Talk alpha", watch_day=DAY1)
+    session.watch(a, *(entry(f"old{n:08d}", f"Old {n}", watch_day=DAY1) for n in range(25)))
     async with Client(make_server()) as c:
         await c.call_tool("refresh", {})
-        clock.advance(minutes=10)
+        clock.advance(days=1)
         # Watch B, then rewatch A: the feed now shows A on top, then B.
         session.history.remove(a)
-        session.watch(a, entry("bbbbbbbbbbb", "Talk beta"))
+        session.watch(
+            entry("aaaaaaaaaaa", "Talk alpha", watch_day=DAY2),
+            entry("bbbbbbbbbbb", "Talk beta", watch_day=DAY2),
+        )
         result = await c.call_tool("refresh", {})
         found = await search(c, "talk")
 
@@ -97,22 +106,23 @@ async def test_rewatch_does_not_hide_videos_watched_before_it(
         "watch_history_total": 27,
         **NO_LIKES,
     }
-    assert {i["id"]: i["watched_at"] for i in found["items"]} == {
-        "aaaaaaaaaaa": "2026-01-01T00:10:00Z",
-        "bbbbbbbbbbb": "2026-01-01T00:10:00Z",
+    assert {i["id"]: i["watched_on"] for i in found["items"]} == {
+        "aaaaaaaaaaa": "2026-01-02",
+        "bbbbbbbbbbb": "2026-01-02",
     }
 
 
 async def test_rewatch_alone_moves_the_video_to_the_top(
     make_server: MakeServer, session: FakeSession, clock: FakeClock
 ):
-    a = entry("aaaaaaaaaaa", "Talk alpha")
-    c_ = entry("ccccccccccc", "Talk gamma")
+    a = entry("aaaaaaaaaaa", "Talk alpha", watch_day=DAY1)
+    c_ = entry("ccccccccccc", "Talk gamma", watch_day=DAY1)
     session.watch(c_, a)
     async with Client(make_server()) as c:
         await c.call_tool("refresh", {})
-        clock.advance(minutes=10)
-        session.history = [a, c_]
+        clock.advance(days=1)
+        # YouTube lists a rewatch under each day it was watched; the newest comes first.
+        session.watch(entry("aaaaaaaaaaa", "Talk alpha", watch_day=DAY2))
         result = await c.call_tool("refresh", {})
         found = await search(c, "talk")
 
@@ -121,10 +131,10 @@ async def test_rewatch_alone_moves_the_video_to_the_top(
         "watch_history_total": 2,
         **NO_LIKES,
     }
-    assert {i["id"]: i["watched_at"] for i in found["items"]} == {
-        "aaaaaaaaaaa": "2026-01-01T00:10:00Z",
-        "ccccccccccc": "2026-01-01T00:00:00Z",
-    }
+    assert [(i["id"], i["watched_on"]) for i in found["items"]] == [
+        ("aaaaaaaaaaa", "2026-01-02"),
+        ("ccccccccccc", "2026-01-01"),
+    ]
 
 
 async def test_empty_feed_with_stored_history_means_the_session_expired(
@@ -184,6 +194,84 @@ async def test_music_plays_are_not_imported(make_server: MakeServer, session: Fa
         **NO_LIKES,
     }
     assert [i["id"] for i in found["items"]] == ["bbbbbbbbbbb"]
+
+
+async def test_shorts_are_stored_and_found(make_server: MakeServer, session: FakeSession):
+    session.watch(
+        entry("shortvideo1", "Cat jumps in box", "Cat Clips", short=True, watch_day=DAY1),
+        entry("bbbbbbbbbbb", "Cat documentary", "Docs"),
+    )
+    async with Client(make_server()) as c:
+        result = await c.call_tool("refresh", {})
+        found = await search(c, "cat")
+
+    assert result.structured_content == {
+        "watch_history_added": 2,
+        "watch_history_total": 2,
+        **NO_LIKES,
+    }
+    assert {i["id"] for i in found["items"]} == {"shortvideo1", "bbbbbbbbbbb"}
+
+
+async def test_store_from_the_previous_version_opens_with_no_watch_days(
+    make_server: MakeServer, session: FakeSession, clock: FakeClock, tmp_path: Path
+):
+    db = sqlite3.connect(tmp_path / "youtube_mcp.db")
+    with db:
+        db.executescript(PREVIOUS_SCHEMA)
+        db.execute(
+            "INSERT INTO watch_history VALUES "
+            "(1, 'aaaaaaaaaaa', 'Old talk', 'Old Channel', "
+            "'https://www.youtube.com/watch?v=aaaaaaaaaaa', 600, '2025-06-01T00:00:00+00:00'), "
+            "(2, 'shortvideo1', 'Old short', 'Old Channel', "
+            "'https://www.youtube.com/shorts/shortvideo1', NULL, '2025-06-01T00:00:00+00:00')"
+        )
+        db.execute("INSERT INTO watch_history_fts (watch_history_fts) VALUES ('rebuild')")
+        db.execute(
+            "INSERT INTO refreshes VALUES "
+            "('watch_history', '2026-01-01T00:00:00+00:00'), "
+            "('liked_videos', '2026-01-01T00:00:00+00:00')"
+        )
+    db.close()
+    async with Client(make_server()) as c:
+        found = await search(c, "old")
+        profile = await c.call_tool("get_taste_profile", {})
+
+    assert session.history_reads == 0
+    assert {i["id"]: i["watched_on"] for i in found["items"]} == {
+        "aaaaaaaaaaa": None,
+        "shortvideo1": None,
+    }
+    assert profile.structured_content is not None
+    assert profile.structured_content["channels"] == [
+        {"channel": "Old Channel", "watched": 1, "liked": 0, "last_seen": None}
+    ]
+
+
+PREVIOUS_SCHEMA = """
+CREATE TABLE watch_history (
+    seq INTEGER PRIMARY KEY,
+    id TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    channel TEXT NOT NULL,
+    url TEXT NOT NULL,
+    duration_seconds INTEGER,
+    watched_at TEXT NOT NULL
+);
+CREATE VIRTUAL TABLE watch_history_fts USING fts5(
+    title, channel, content='watch_history', content_rowid='seq'
+);
+CREATE TRIGGER watch_history_ai AFTER INSERT ON watch_history BEGIN
+    INSERT INTO watch_history_fts (rowid, title, channel)
+    VALUES (new.seq, new.title, new.channel);
+END;
+CREATE TRIGGER watch_history_ad AFTER DELETE ON watch_history BEGIN
+    INSERT INTO watch_history_fts (watch_history_fts, rowid, title, channel)
+    VALUES ('delete', old.seq, old.title, old.channel);
+END;
+CREATE TABLE refreshes (source TEXT PRIMARY KEY, refreshed_at TEXT NOT NULL);
+"""
+"""The Store schema before Watch days (no video_details or liked_videos: created on open)."""
 
 
 async def test_search_matches_channel_and_word_prefixes_and_all_words(

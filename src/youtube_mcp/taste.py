@@ -2,7 +2,7 @@
 
 import re
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import date
 
 from pydantic import BaseModel, Field
 
@@ -17,8 +17,8 @@ TOPIC_MIN_VIDEOS = 2
 WATCH_HALF_LIFE = 250
 """A Watch history entry this many entries below the newest counts half as much.
 
-Recency is by position, not by watched_at: the first refresh stamps the whole imported
-history with one time, so position is the only recency the store knows for it.
+Recency is by position, not by Watch day: entries may have no Watch day, and position is
+the only recency the store knows for them.
 """
 LIKE_WEIGHT = 3.0
 """A Liked video counts this many times a plain watch at the same recency."""
@@ -43,9 +43,9 @@ class ChannelTaste(BaseModel):
     channel: str
     watched: int = Field(description="Videos from this channel in the Watch history.")
     liked: int = Field(description="Liked videos from this channel.")
-    last_seen: datetime | None = Field(
-        description="When a refresh last saw a Watch history entry from this channel; "
-        "null if the channel only appears in Liked videos."
+    last_seen: date | None = Field(
+        description="The latest Watch day of this channel's Watch history entries; "
+        "null if none is known (or the channel only appears in Liked videos)."
     )
 
 
@@ -85,8 +85,9 @@ def taste_profile(watched: Sequence[Watched], liked: Sequence[Liked]) -> TastePr
         channel_scores[video.channel] = channel_scores.get(video.channel, 0.0) + weight
         if isinstance(video, Watched):
             ch.watched += 1
-            if ch.last_seen is None or video.watched_at > ch.last_seen:
-                ch.last_seen = video.watched_at
+            day = video.watched_on
+            if day is not None and (ch.last_seen is None or day > ch.last_seen):
+                ch.last_seen = day
         else:
             ch.liked += 1
         for word in _words(video.title) - _words(video.channel) - _FILLER:
@@ -113,6 +114,7 @@ def _decay(rank: int, half_life: int) -> float:
 
 def _counts(video: Watched | Liked) -> bool:
     """Whether a stored video is a Taste signal for the profile: not a Short or Music play."""
-    return not is_short(video.url, video.duration_seconds) and not is_music_play(
-        video.channel, video.url
+    short = (
+        video.short if isinstance(video, Watched) else is_short(video.url, video.duration_seconds)
     )
+    return not short and not is_music_play(video.channel, video.url)

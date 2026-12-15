@@ -4,7 +4,7 @@ import logging
 import threading
 from collections.abc import Callable
 from contextlib import closing
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from itertools import islice
 from typing import Annotated
 
@@ -80,11 +80,8 @@ class HistoryItem(BaseModel):
     title: str
     channel: str
     url: str
-    watched_at: datetime = Field(
-        description=(
-            "Approximate time of the latest watch: when a refresh found it newly watched or "
-            "rewatched. Entries from the first import carry the import time."
-        )
+    watched_on: date | None = Field(
+        description="The Watch day of the latest watch (local calendar day); null if unknown."
     )
 
 
@@ -529,7 +526,7 @@ def create_server(
         found = store.search_watched(query, limit + 1)
         items = [
             HistoryItem(
-                id=w.id, title=w.title, channel=w.channel, url=w.url, watched_at=w.watched_at
+                id=w.id, title=w.title, channel=w.channel, url=w.url, watched_on=w.watched_on
             )
             for w in found[:limit]
         ]
