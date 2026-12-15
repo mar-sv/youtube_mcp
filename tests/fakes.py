@@ -4,7 +4,7 @@ from collections.abc import Generator, Iterable, Iterator
 from datetime import UTC, datetime, timedelta
 
 from youtube_mcp.data_api import DataApiError, VideoDetails
-from youtube_mcp.session import HistoryEntry, SessionExpired, UpNextEntry
+from youtube_mcp.session import HistoryEntry, SessionExpired, UpNextEntry, UpNextUnavailable
 
 
 class FakeDataApi:
@@ -46,7 +46,8 @@ class FakeSession:
         self.home: list[HistoryEntry] = []
         self.expired = False
         self.up_next_lists: dict[str, list[UpNextEntry]] = {}
-        """Up next per video ID; a video missing here has an empty Up next."""
+        """Up next per video ID; a video missing here has no readable Up next, as with the
+        real adapter (UpNextUnavailable)."""
         self.up_next_error: Exception | None = None
         self.up_next_reads: list[str] = []
         self.history_reads = 0
@@ -81,7 +82,9 @@ class FakeSession:
             raise SessionExpired()
         if self.up_next_error:
             raise self.up_next_error
-        return list(self.up_next_lists.get(video_id, []))
+        if video_id not in self.up_next_lists:
+            raise UpNextUnavailable("The Up next response lists no videos.")
+        return list(self.up_next_lists[video_id])
 
     def home_feed(self) -> Generator[HistoryEntry]:
         if self.expired:

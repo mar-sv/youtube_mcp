@@ -382,21 +382,24 @@ def create_server(
         video_id = _require_video_id(video)
         session_notice = None
         try:
-            found = session.up_next(video_id)
+            found = [e for e in session.up_next(video_id) if e.id != video_id]
         except SessionUnavailable as e:
             log.warning("Up next unavailable, falling back to search: %s", e)
             session_notice = str(e)
         except Exception:
             log.exception("Reading Up next failed; falling back to search")
         else:
-            result = video_list(
-                [e.id for e in found if e.id != video_id],
-                include_seen=include_seen,
-                include_shorts=include_shorts,
-                limit=limit,
-                shorts={e.id for e in found if e.short},
-            )
-            return UpNextList(**result.model_dump())
+            if found:
+                result = video_list(
+                    [e.id for e in found],
+                    include_seen=include_seen,
+                    include_shorts=include_shorts,
+                    limit=limit,
+                    shorts={e.id for e in found if e.short},
+                )
+                return UpNextList(**result.model_dump())
+            # An empty Up next is unreadable, not a real answer: YouTube always lists some.
+            log.warning("Up next lists no other videos; falling back to search")
 
         try:
             source = get_details([video_id]).get(video_id)
