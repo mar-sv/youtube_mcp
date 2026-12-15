@@ -13,6 +13,7 @@ from yt_dlp.cookies import CookieLoadError
 from yt_dlp.utils import DownloadError, ExtractorError
 
 from tests.conftest import MakeServer
+from tests.fakes import RICK, FakeDataApi, video
 from youtube_mcp.session import FirefoxSession
 
 RECORDED = Path(__file__).parent / "recorded"
@@ -27,8 +28,9 @@ LIKED_PAGE = "https://www.youtube.com/playlist?list=LL"
 
 class FakeYtDlp:
     """Stands in for yt_dlp.YoutubeDL: ':ythis' and ':ytfav' resolve to their feed pages,
-    whose entries (`entries` and `liked`) are replayed lazily. Optionally raises, or logs a
-    warning while paging."""
+    whose entries (`entries` and `liked`) are replayed lazily, and the Youtube extractor
+    answers internal API calls with `api_response`. Optionally raises, or logs a warning
+    while paging or calling the API."""
 
     def __init__(
         self,
@@ -36,8 +38,11 @@ class FakeYtDlp:
         error: Exception | None = None,
         warning: str | None = None,
         liked: Iterable[dict[str, Any]] = (),
+        api_response: Any = None,
     ):
         self.pages = {HISTORY_PAGE: list(entries), LIKED_PAGE: list(liked)}
+        self.api_response = api_response
+        self.api_calls: list[tuple[str, dict[str, Any]]] = []
         self.error = error
         self.warning = warning
         self.params: dict[str, Any] = {}
@@ -66,10 +71,30 @@ class FakeYtDlp:
             return {"_type": "url", "url": LIKED_PAGE, "ie_key": "YoutubeTab"}
         return {"_type": "playlist", "id": url, "entries": self._pages(self.pages[url])}
 
+    def get_info_extractor(self, ie_key: str) -> "FakeYoutubeIE":
+        assert ie_key == "Youtube"
+        return FakeYoutubeIE(self)
+
     def _pages(self, entries: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:
         if self.warning:
             self.params["logger"].warning(self.warning)
         yield from entries
+
+
+class FakeYoutubeIE:
+    """Stands in for yt-dlp's Youtube extractor, whose _call_api signs internal API calls
+    with the session cookies."""
+
+    def __init__(self, ydl: FakeYtDlp):
+        self.ydl = ydl
+
+    def _call_api(self, ep: str, query: dict[str, Any], video_id: str) -> Any:
+        self.ydl.api_calls.append((ep, query))
+        if self.ydl.error:
+            raise self.ydl.error
+        if self.ydl.warning:
+            self.ydl.params["logger"].warning(self.ydl.warning)
+        return self.ydl.api_response
 
 
 def cookie_load_failure() -> DownloadError:
@@ -245,3 +270,92 @@ async def test_other_yt_dlp_errors_are_masked(make_server: MakeServer):
 
     assert "secret" not in str(raised.value)
     assert "Firefox" not in str(raised.value)
+
+
+SOURCE = "dQw4w9WgXcQ"
+UP_NEXT_VIDEOS = ["iI2OLsmO8n0", "bDCMDP-j0e8", "7TnayC0imNQ"]
+SHORT = "Sh0rtVid001"
+
+
+def recorded_up_next(logged_out: bool = False) -> dict[str, Any]:
+    response = json.loads((RECORDED / "up_next_response.json").read_text(encoding="utf-8"))
+    response["responseContext"]["mainAppWebResponseContext"]["loggedOut"] = logged_out
+    return response
+
+
+def up_next_api() -> FakeDataApi:
+    """Knows every recorded Up next video, the source, and a fallback search result."""
+    videos = [RICK, *(video(i) for i in UP_NEXT_VIDEOS), video(SHORT, duration=300)]
+    return FakeDataApi(
+        [*videos, video("fallback001")],
+        results={f"{RICK.title} {RICK.channel}": ["fallback001"]},
+    )
+
+
+async def call_up_next(ytdlp: FakeYtDlp, make_server: MakeServer, **args) -> dict[str, Any]:
+    session = FirefoxSession(ydl_class=ytdlp)
+    async with Client(make_server(up_next_api(), session_=session)) as c:
+        result = await c.call_tool("get_up_next", {"video": SOURCE, "include_seen": True, **args})
+    assert result.structured_content is not None
+    return result.structured_content
+
+
+async def test_reads_recorded_up_next_response(make_server: MakeServer):
+    ytdlp = FakeYtDlp(api_response=recorded_up_next())
+
+    default = await call_up_next(ytdlp, make_server)
+    with_shorts = await call_up_next(ytdlp, make_server, include_shorts=True)
+
+    assert ytdlp.api_calls[0] == ("next", {"videoId": SOURCE})
+    assert ytdlp.params["cookiesfrombrowser"] == ("firefox",)
+    assert [i["id"] for i in default["items"]] == UP_NEXT_VIDEOS
+    assert default["fallback"] is None
+    # The Short is 300s long by its details, but linked as /shorts/ in Up next.
+    assert [i["id"] for i in with_shorts["items"]] == [
+        *UP_NEXT_VIDEOS[:2],
+        SHORT,
+        UP_NEXT_VIDEOS[2],
+    ]
+
+
+@pytest.mark.parametrize(
+    "ytdlp",
+    [
+        FakeYtDlp(api_response={"responseContext": {}}),
+        FakeYtDlp(api_response=None),
+        FakeYtDlp(api_response={"contents": {"twoColumnWatchNextResults": "changed"}}),
+        FakeYtDlp(error=ExtractorError("HTTP Error 500: secret")),
+    ],
+)
+async def test_failing_or_unreadable_up_next_falls_back_to_search(
+    make_server: MakeServer, ytdlp: FakeYtDlp
+):
+    result = await call_up_next(ytdlp, make_server)
+
+    assert [i["id"] for i in result["items"]] == ["fallback001"]
+    assert result["fallback"]
+    assert result["notice"] is None
+
+
+@pytest.mark.parametrize(
+    "ytdlp",
+    [
+        FakeYtDlp(api_response=recorded_up_next(logged_out=True)),
+        FakeYtDlp(api_response=recorded_up_next(), warning=INVALID_COOKIES),
+        FakeYtDlp(error=ExtractorError("Sign in to confirm you're not a bot", expected=True)),
+    ],
+)
+async def test_logged_out_up_next_falls_back_with_open_firefox_notice(
+    make_server: MakeServer, ytdlp: FakeYtDlp
+):
+    result = await call_up_next(ytdlp, make_server)
+
+    assert [i["id"] for i in result["items"]] == ["fallback001"]
+    assert "open Firefox and visit YouTube" in result["notice"]
+
+
+async def test_unreadable_cookies_for_up_next_name_the_profile_variable(make_server: MakeServer):
+    result = await call_up_next(FakeYtDlp(error=cookie_load_failure()), make_server)
+
+    assert [i["id"] for i in result["items"]] == ["fallback001"]
+    assert "YOUTUBE_MCP_FIREFOX_PROFILE" in result["notice"]
