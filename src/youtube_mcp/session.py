@@ -83,9 +83,11 @@ class YouTubeSession(Protocol):
     """Reads personal data from the user's logged-in YouTube session."""
 
     def watch_history(self) -> Iterator[HistoryEntry]:
-        """The Watch history feed, newest first, fetched lazily page by page.
+        """The Watch history feed, newest first, fetched lazily page by page. Empty when
+        the Watch history is cleared or paused.
 
-        Raises SessionUnavailable when the session can't be used.
+        Raises SessionUnavailable when the session can't be used, including a logged-out
+        answer: callers don't infer that from an empty feed.
         """
         ...
 

@@ -188,15 +188,41 @@ async def test_rewatching_in_the_stored_order_on_a_later_day_takes_the_new_days(
     ]
 
 
-async def test_empty_feed_with_stored_history_means_the_session_expired(
+async def test_cleared_history_on_youtube_keeps_stored_data_and_refreshes(
     make_server: MakeServer, session: FakeSession
 ):
+    """An empty feed is a cleared (or paused) Watch history, not a logged-out session: the
+    session adapter detects logged-out answers itself. Stored entries are kept."""
     session.watch(entry("aaaaaaaaaaa", "Stored talk"))
     async with Client(make_server()) as c:
         await c.call_tool("refresh", {})
         session.history = []
-        with pytest.raises(ToolError, match="open Firefox and visit YouTube"):
-            await c.call_tool("refresh", {})
+        result = await c.call_tool("refresh", {})
+        found = await search(c, "stored")
+
+    assert result.structured_content is not None
+    assert result.structured_content["watch_history_total"] == 1
+    assert [i["id"] for i in found["items"]] == ["aaaaaaaaaaa"]
+
+
+async def test_entry_without_a_channel_keeps_the_stored_channel(
+    make_server: MakeServer, session: FakeSession, clock: FakeClock
+):
+    """Shorts shelf items name no channel; a rewatch must not blank the stored one."""
+    session.watch(entry("aaaaaaaaaaa", "Short clip", "Clip Channel", short=True, watch_day=DAY1))
+    async with Client(make_server()) as c:
+        await c.call_tool("refresh", {})
+        clock.advance(days=1)
+        session.history = [
+            entry("aaaaaaaaaaa", "Short clip", "", short=True, watch_day=DAY2),
+            *session.history,
+        ]
+        await c.call_tool("refresh", {})
+        found = await search(c, "clip")
+
+    assert [(i["channel"], i["watched_on"]) for i in found["items"]] == [
+        ("Clip Channel", "2026-01-02")
+    ]
 
 
 async def test_empty_feed_on_first_refresh_is_just_empty(make_server: MakeServer):
