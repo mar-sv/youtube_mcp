@@ -58,7 +58,11 @@ class TasteProfile(BaseModel):
     channels: list[ChannelTaste] = Field(description="Top channels, best first.")
     topics: list[TopicTaste] = Field(description="Top topics, best first.")
     notice: str | None = Field(
-        None, description="Set when the Taste signals could not be refreshed; data may be stale."
+        None,
+        description=(
+            "Set when the Taste signals (Watch history and Liked videos) could not be refreshed; "
+            "data may be stale."
+        ),
     )
 
 

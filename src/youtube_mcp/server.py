@@ -57,7 +57,11 @@ class VideoList(BaseModel):
         None, description="Set when results were cut to the limit or filtered out."
     )
     notice: str | None = Field(
-        None, description="Set when the Watch history could not be refreshed; data may be stale."
+        None,
+        description=(
+            "Set when the Taste signals (Watch history and Liked videos) could not be refreshed; "
+            "data may be stale."
+        ),
     )
 
 
@@ -88,7 +92,11 @@ class HistorySearch(BaseModel):
     items: list[HistoryItem]
     hint: str | None = Field(None, description="Set when more matches exist than were returned.")
     notice: str | None = Field(
-        None, description="Set when the Watch history could not be refreshed; data may be stale."
+        None,
+        description=(
+            "Set when the Taste signals (Watch history and Liked videos) could not be refreshed; "
+            "data may be stale."
+        ),
     )
 
 
@@ -103,7 +111,11 @@ class LikedList(BaseModel):
     items: list[LikedItem]
     hint: str | None = Field(None, description="Set when more Liked videos exist than returned.")
     notice: str | None = Field(
-        None, description="Set when the Liked videos could not be refreshed; data may be stale."
+        None,
+        description=(
+            "Set when the Taste signals (Watch history and Liked videos) could not be refreshed; "
+            "data may be stale."
+        ),
     )
 
 
@@ -510,7 +522,8 @@ def create_server(
         """Search the user's YouTube Watch history (Seen videos) by keyword.
 
         Every word must match a title or channel word (as a prefix); best matches first.
-        Use it to find "that video about X I watched".
+        Use it to find "that video about X I watched". Shorts are included on purpose: the
+        Watch history is a record of what was watched, not a suggestion.
         """
         notice = refresh_if_stale()
         found = store.search_watched(query, limit + 1)
