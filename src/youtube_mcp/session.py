@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
 
 class HistoryEntry(BaseModel):
-    """One entry of the Watch history feed."""
+    """One entry of a session feed: the Watch history or the Liked videos."""
 
     id: str
     title: str
@@ -61,6 +61,13 @@ class YouTubeSession(Protocol):
         """
         ...
 
+    def liked_videos(self) -> Iterator[HistoryEntry]:
+        """The Liked videos feed, most recently liked first, fetched lazily page by page.
+
+        Raises SessionUnavailable when the session can't be used.
+        """
+        ...
+
 
 _ID = re.compile(r"[A-Za-z0-9_-]{11}")
 _AUTH_ERROR = re.compile(r"log ?in|sign in|cookies|authenticat", re.IGNORECASE)
@@ -79,8 +86,15 @@ class FirefoxSession:
         self._ydl_class = ydl_class
 
     def watch_history(self) -> Iterator[HistoryEntry]:
+        return self._entries(":ythis")
+
+    def liked_videos(self) -> Iterator[HistoryEntry]:
+        return self._entries(":ytfav")
+
+    def _entries(self, feed: str) -> Iterator[HistoryEntry]:
+        """Video entries of a feed keyword, with yt-dlp errors mapped to SessionUnavailable."""
         try:
-            for raw in self._feed(":ythis"):
+            for raw in self._feed(feed):
                 if entry := _history_entry(raw):
                     yield entry
         except YoutubeDLError as e:
@@ -102,7 +116,7 @@ class FirefoxSession:
         }
         with self._ydl_class(params) as ydl:
             info: dict[str, Any] = dict(ydl.extract_info(feed, download=False, process=False))
-            # ':ythis' resolves to a url result for the feed page; follow it without
+            # Feed keywords resolve to a url result for the feed page; follow it without
             # processing, so the entries stay a lazy page-by-page generator.
             while info.get("_type") in ("url", "url_transparent"):
                 info = dict(

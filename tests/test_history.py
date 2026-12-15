@@ -11,6 +11,8 @@ from tests.conftest import MakeServer
 from tests.fakes import FakeClock, FakeSession, entry
 from youtube_mcp.session import HistoryEntry
 
+NO_LIKES = {"liked_added": 0, "liked_removed": 0, "liked_total": 0}
+
 
 async def search(c: Client, query: str, **args: object) -> dict:
     result = await c.call_tool("search_history", {"query": query, **args})
@@ -53,9 +55,21 @@ async def test_later_refresh_stops_after_twenty_stored_entries_without_duplicate
         third = await c.call_tool("refresh", {})
         found = await search(c, "video", limit=50)
 
-    assert first.structured_content == {"watch_history_added": 30, "watch_history_total": 30}
-    assert second.structured_content == {"watch_history_added": 1, "watch_history_total": 31}
-    assert third.structured_content == {"watch_history_added": 0, "watch_history_total": 31}
+    assert first.structured_content == {
+        "watch_history_added": 30,
+        "watch_history_total": 30,
+        **NO_LIKES,
+    }
+    assert second.structured_content == {
+        "watch_history_added": 1,
+        "watch_history_total": 31,
+        **NO_LIKES,
+    }
+    assert third.structured_content == {
+        "watch_history_added": 0,
+        "watch_history_total": 31,
+        **NO_LIKES,
+    }
     assert session.entries_read == (1 + 20) + 20  # new + a stored run, then just a stored run
     ids = [i["id"] for i in found["items"]]
     assert len(ids) == len(set(ids)) == 31
@@ -78,7 +92,11 @@ async def test_rewatch_does_not_hide_videos_watched_before_it(
         result = await c.call_tool("refresh", {})
         found = await search(c, "talk")
 
-    assert result.structured_content == {"watch_history_added": 1, "watch_history_total": 27}
+    assert result.structured_content == {
+        "watch_history_added": 1,
+        "watch_history_total": 27,
+        **NO_LIKES,
+    }
     assert {i["id"]: i["watched_at"] for i in found["items"]} == {
         "aaaaaaaaaaa": "2026-01-01T00:10:00Z",
         "bbbbbbbbbbb": "2026-01-01T00:10:00Z",
@@ -98,7 +116,11 @@ async def test_rewatch_alone_moves_the_video_to_the_top(
         result = await c.call_tool("refresh", {})
         found = await search(c, "talk")
 
-    assert result.structured_content == {"watch_history_added": 0, "watch_history_total": 2}
+    assert result.structured_content == {
+        "watch_history_added": 0,
+        "watch_history_total": 2,
+        **NO_LIKES,
+    }
     assert {i["id"]: i["watched_at"] for i in found["items"]} == {
         "aaaaaaaaaaa": "2026-01-01T00:10:00Z",
         "ccccccccccc": "2026-01-01T00:00:00Z",
@@ -120,7 +142,11 @@ async def test_empty_feed_on_first_refresh_is_just_empty(make_server: MakeServer
     async with Client(make_server()) as c:
         result = await c.call_tool("refresh", {})
 
-    assert result.structured_content == {"watch_history_added": 0, "watch_history_total": 0}
+    assert result.structured_content == {
+        "watch_history_added": 0,
+        "watch_history_total": 0,
+        **NO_LIKES,
+    }
 
 
 async def test_video_listed_twice_in_the_feed_is_stored_once(
@@ -135,7 +161,11 @@ async def test_video_listed_twice_in_the_feed_is_stored_once(
         result = await c.call_tool("refresh", {})
         found = await search(c, "rewatched")
 
-    assert result.structured_content == {"watch_history_added": 2, "watch_history_total": 2}
+    assert result.structured_content == {
+        "watch_history_added": 2,
+        "watch_history_total": 2,
+        **NO_LIKES,
+    }
     assert [i["id"] for i in found["items"]] == ["aaaaaaaaaaa"]
 
 
@@ -148,7 +178,11 @@ async def test_music_plays_are_not_imported(make_server: MakeServer, session: Fa
         result = await c.call_tool("refresh", {})
         found = await search(c, "queen")
 
-    assert result.structured_content == {"watch_history_added": 1, "watch_history_total": 1}
+    assert result.structured_content == {
+        "watch_history_added": 1,
+        "watch_history_total": 1,
+        **NO_LIKES,
+    }
     assert [i["id"] for i in found["items"]] == ["bbbbbbbbbbb"]
 
 

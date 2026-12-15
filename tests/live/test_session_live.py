@@ -28,3 +28,18 @@ def test_reads_the_newest_watch_history_entries():
         assert len(entry.id) == 11
         assert entry.title
         assert entry.url.startswith("https://www.youtube.com/")
+
+
+def test_reads_the_newest_liked_videos():
+    session = FirefoxSession(os.environ.get("YOUTUBE_MCP_FIREFOX_PROFILE") or None)
+
+    try:
+        entries = list(islice(session.liked_videos(), 5))
+    except SessionUnavailable as e:
+        pytest.fail(str(e))
+
+    assert entries, "No Liked videos: is the Firefox session logged in, with something liked?"
+    for entry in entries:
+        assert len(entry.id) == 11
+        assert entry.title
+        assert entry.url.startswith("https://www.youtube.com/")
