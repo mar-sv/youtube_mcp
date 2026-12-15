@@ -54,7 +54,10 @@ class HistoryItem(BaseModel):
     channel: str
     url: str
     watched_at: datetime = Field(
-        description="When a refresh first saw the entry (the import time for the first import)."
+        description=(
+            "Approximate time of the latest watch: when a refresh found it newly watched or "
+            "rewatched. Entries from the first import carry the import time."
+        )
     )
 
 
