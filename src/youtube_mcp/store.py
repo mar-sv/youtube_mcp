@@ -225,6 +225,17 @@ class Store:
             ).fetchall()
         return [_watched(row) for row in rows]
 
+    def recent_watched(self, limit: int, offset: int, *, include_shorts: bool) -> list[Watched]:
+        """Up to `limit` Watch history entries, newest first, skipping the newest `offset`.
+        Shorts are left out (and not counted) unless `include_shorts`."""
+        where = "" if include_shorts else "WHERE NOT short "
+        with self._lock:
+            rows = self._db.execute(
+                f"SELECT {_columns()} FROM watch_history {where}ORDER BY seq DESC LIMIT ? OFFSET ?",
+                (limit, offset),
+            ).fetchall()
+        return [_watched(row) for row in rows]
+
     def replace_liked(self, entries: Sequence[HistoryEntry]) -> tuple[int, int]:
         """Make the stored Liked videos exactly `entries` (the whole feed, newest first,
         no duplicate IDs). Returns how many were added and how many removed (unliked)."""

@@ -145,3 +145,26 @@ async def test_get_up_next_is_read_only_with_filters_off_and_bounded_limit(clien
     assert tool.input_schema["required"] == ["video"]
     assert tool.output_schema is not None
     assert set(tool.output_schema["properties"]) == {"items", "hint", "notice", "fallback"}
+
+
+async def test_get_recent_watch_history_is_read_only_closed_world_with_paging(client: Client):
+    tools = {t.name: t for t in await client.list_tools()}
+    tool = tools["get_recent_watch_history"]
+
+    assert tool.description and "Shorts" in tool.description
+    assert tool.annotations is not None
+    assert tool.annotations.read_only_hint is True
+    assert tool.annotations.destructive_hint is False
+    assert tool.annotations.idempotent_hint is True
+    assert tool.annotations.open_world_hint is False
+    props = tool.input_schema["properties"]
+    assert set(props) == {"limit", "offset", "include_shorts"}
+    assert props["limit"]["default"] == 10
+    assert props["limit"]["minimum"] == 1
+    assert props["limit"]["maximum"] == 50
+    assert props["offset"]["default"] == 0
+    assert props["offset"]["minimum"] == 0
+    assert props["include_shorts"]["default"] is False
+    assert tool.input_schema.get("required", []) == []
+    assert tool.output_schema is not None
+    assert set(tool.output_schema["properties"]) == {"items", "hint", "notice"}

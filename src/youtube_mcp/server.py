@@ -97,6 +97,29 @@ class HistorySearch(BaseModel):
     )
 
 
+class RecentItem(BaseModel):
+    id: str
+    title: str
+    channel: str
+    duration_seconds: int | None = Field(description="None when unknown, e.g. live streams.")
+    url: str
+    watched_on: date | None = Field(
+        description="The Watch day of the latest watch (local calendar day); null if unknown."
+    )
+
+
+class RecentList(BaseModel):
+    items: list[RecentItem]
+    hint: str | None = Field(None, description="Set when older entries exist past this page.")
+    notice: str | None = Field(
+        None,
+        description=(
+            "Set when the Taste signals (Watch history and Liked videos) could not be refreshed; "
+            "data may be stale."
+        ),
+    )
+
+
 class LikedItem(BaseModel):
     id: str
     title: str
@@ -536,6 +559,48 @@ def create_server(
             else None
         )
         return HistorySearch(items=items, hint=hint, notice=notice)
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Get recent Watch history",
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=False,
+        )
+    )
+    def get_recent_watch_history(
+        limit: Annotated[int, Field(description="Most entries to return.", ge=1, le=50)] = 10,
+        offset: Annotated[
+            int, Field(description="Skip this many of the newest entries, to page back.", ge=0)
+        ] = 0,
+        include_shorts: Annotated[bool, Field(description="Also list Shorts.")] = False,
+    ) -> RecentList:
+        """List what the user watched most recently on YouTube (the Watch history), newest
+        first, with each entry's Watch day.
+
+        Shows the latest watch of each video once; Music plays are not in the Watch history.
+        Shorts are hidden unless include_shorts is true. Page back with offset.
+        """
+        notice = refresh_if_stale()
+        found = store.recent_watched(limit + 1, offset, include_shorts=include_shorts)
+        items = [
+            RecentItem(
+                id=w.id,
+                title=w.title,
+                channel=w.channel,
+                duration_seconds=w.duration_seconds,
+                url=w.url,
+                watched_on=w.watched_on,
+            )
+            for w in found[:limit]
+        ]
+        hint = (
+            f"Older entries exist; call again with offset={offset + limit} for the next page."
+            if len(found) > limit
+            else None
+        )
+        return RecentList(items=items, hint=hint, notice=notice)
 
     @mcp.tool(
         annotations=ToolAnnotations(
