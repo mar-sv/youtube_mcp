@@ -7,14 +7,13 @@ from datetime import datetime
 from pydantic import BaseModel, Field
 
 from youtube_mcp.session import is_music_play
+from youtube_mcp.shorts import is_short
 from youtube_mcp.store import Liked, Watched
 
 TOP_CHANNELS = 10
 TOP_TOPICS = 15
 TOPIC_MIN_VIDEOS = 2
 """A title word is a topic only if it recurs in at least this many videos."""
-SHORT_MAX_SECONDS = 60
-"""A video this long or shorter is a Short."""
 WATCH_HALF_LIFE = 250
 """A Watch history entry this many entries below the newest counts half as much.
 
@@ -110,6 +109,6 @@ def _decay(rank: int, half_life: int) -> float:
 
 def _counts(video: Watched | Liked) -> bool:
     """Whether a stored video is a Taste signal for the profile: not a Short or Music play."""
-    d = video.duration_seconds
-    short = "/shorts/" in video.url or (d is not None and 0 < d <= SHORT_MAX_SECONDS)
-    return not short and not is_music_play(video.channel, video.url)
+    return not is_short(video.url, video.duration_seconds) and not is_music_play(
+        video.channel, video.url
+    )

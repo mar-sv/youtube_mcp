@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from youtube_mcp.data_api import SEARCH_MAX_RESULTS, DataApi, DataApiError, VideoDetails
 from youtube_mcp.session import HistoryEntry, SessionExpired, SessionUnavailable, YouTubeSession
+from youtube_mcp.shorts import is_short
 from youtube_mcp.store import Store
 from youtube_mcp.taste import TasteProfile, taste_profile
 from youtube_mcp.video_ids import parse_video_id
@@ -34,8 +35,6 @@ lose those for good. A run of stored entries is a safe sign that the rest is alr
 """
 WATCH_HISTORY_SOURCE = "watch_history"
 LIKED_SOURCE = "liked_videos"
-SHORT_MAX_SECONDS = 60
-"""A video this long or shorter is a Short."""
 
 
 class VideoItem(BaseModel):
@@ -99,7 +98,7 @@ class RefreshResult(BaseModel):
     watch_history_total: int
     liked_added: int
     liked_removed: int = Field(description="Videos no longer liked, removed from the store.")
-    liked_total: int
+    liked_total: int = Field(description="All stored Liked videos, Shorts included.")
 
 
 def create_server(
@@ -266,8 +265,8 @@ def create_server(
         details = get_details(ids) if ids else {}
         found = [d for d in (details.get(i) for i in ids) if d is not None]
         if not include_shorts:
-            shorts = [d for d in found if _is_short(d)]
-            found = [d for d in found if not _is_short(d)]
+            shorts = [d for d in found if is_short(d.url, d.duration_seconds)]
+            found = [d for d in found if not is_short(d.url, d.duration_seconds)]
             if shorts:
                 left_out.append(f"{len(shorts)} Shorts (pass include_shorts=true to include)")
         items = [
@@ -404,7 +403,7 @@ def create_server(
         Shorts are left out.
         """
         notice = refresh_if_stale()
-        found = store.liked(limit + 1, short_max_seconds=SHORT_MAX_SECONDS)
+        found = store.liked(limit + 1)
         items = [LikedItem(id=v.id, title=v.title, channel=v.channel, url=v.url) for v in found]
         hint = (
             f"Showing the {limit} most recently liked videos; more exist. Raise limit to see more."
@@ -435,12 +434,6 @@ def create_server(
         return found
 
     return mcp
-
-
-def _is_short(video: VideoDetails) -> bool:
-    """Whether a video is a Short by its duration. Unknown (None or legacy 0) is not."""
-    d = video.duration_seconds
-    return d is not None and 0 < d <= SHORT_MAX_SECONDS
 
 
 def _watched_since_last_refresh(
