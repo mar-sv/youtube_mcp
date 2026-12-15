@@ -1,0 +1,615 @@
+{
+ "responseContext": {
+  "mainAppWebResponseContext": {
+   "loggedOut": false
+  }
+ },
+ "contents": {
+  "twoColumnBrowseResultsRenderer": {
+   "tabs": [
+    {
+     "tabRenderer": {
+      "selected": true,
+      "content": {
+       "sectionListRenderer": {
+        "contents": [
+         {
+          "itemSectionRenderer": {
+           "contents": [
+            {
+             "lockupViewModel": {
+              "contentImage": {
+               "thumbnailViewModel": {
+                "overlays": [
+                 {
+                  "thumbnailBottomOverlayViewModel": {
+                   "badges": [
+                    {
+                     "thumbnailBadgeViewModel": {
+                      "text": "Shorts",
+                      "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT",
+                      "rendererContext": {}
+                     }
+                    }
+                   ]
+                  }
+                 },
+                 {},
+                 {}
+                ]
+               }
+              },
+              "metadata": {
+               "lockupMetadataViewModel": {
+                "title": {
+                 "content": "Shortest video on YouTube"
+                },
+                "metadata": {
+                 "contentMetadataViewModel": {
+                  "metadataRows": [
+                   {
+                    "metadataParts": [
+                     {
+                      "text": {
+                       "content": "Shortest Channel"
+                      }
+                     },
+                     {
+                      "text": {
+                       "content": "1.2M views"
+                      }
+                     }
+                    ],
+                    "lockupContentMetadataRowExtension": {
+                     "contentType": "METADATA_ROW_CONTENT_TYPE_BYLINE"
+                    }
+                   }
+                  ],
+                  "delimiter": " • "
+                 }
+                }
+               }
+              },
+              "contentId": "tPEE9ZwTmy0",
+              "contentType": "LOCKUP_CONTENT_TYPE_SHORT",
+              "rendererContext": {
+               "commandContext": {
+                "onTap": {
+                 "innertubeCommand": {
+                  "commandMetadata": {
+                   "webCommandMetadata": {
+                    "url": "/shorts/tPEE9ZwTmy0",
+                    "webPageType": "WEB_PAGE_TYPE_SHORTS",
+                    "rootVe": 37414
+                   }
+                  },
+                  "reelWatchEndpoint": {
+                   "videoId": "tPEE9ZwTmy0"
+                  }
+                 }
+                }
+               }
+              }
+             }
+            }
+           ],
+           "header": {
+            "itemSectionHeaderRenderer": {
+             "title": {
+              "runs": [
+               {
+                "text": "Today"
+               }
+              ]
+             }
+            }
+           }
+          }
+         },
+         {
+          "itemSectionRenderer": {
+           "contents": [
+            {
+             "reelShelfRenderer": {
+              "title": {
+               "runs": [
+                {
+                 "text": "Shorts"
+                }
+               ]
+              },
+              "items": [
+               {
+                "shortsLockupViewModel": {
+                 "onTap": {
+                  "innertubeCommand": {
+                   "commandMetadata": {
+                    "webCommandMetadata": {
+                     "url": "/shorts/Sh0rtVid002",
+                     "webPageType": "WEB_PAGE_TYPE_SHORTS",
+                     "rootVe": 37414
+                    }
+                   },
+                   "reelWatchEndpoint": {
+                    "videoId": "Sh0rtVid002"
+                   }
+                  }
+                 },
+                 "indexInCollection": 0,
+                 "menuOnTapA11yLabel": "More actions",
+                 "overlayMetadata": {
+                  "primaryText": {
+                   "content": "A short clip"
+                  },
+                  "secondRow": {
+                   "metadataParts": [
+                    {
+                     "text": {
+                      "content": "1.2M views"
+                     }
+                    }
+                   ]
+                  }
+                 },
+                 "thumbnailViewModel": {
+                  "thumbnailViewModel": {}
+                 },
+                 "stackedFrameData": {},
+                 "titleTruncationStyle": "SHORTS_LOCKUP_TITLE_TRUNCATION_STYLE_UNKNOWN"
+                }
+               }
+              ]
+             }
+            },
+            {
+             "lockupViewModel": {
+              "contentImage": {
+               "thumbnailViewModel": {
+                "overlays": [
+                 {
+                  "thumbnailBottomOverlayViewModel": {
+                   "badges": [
+                    {
+                     "thumbnailBadgeViewModel": {
+                      "text": "3:34:33",
+                      "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT",
+                      "rendererContext": {}
+                     }
+                    }
+                   ]
+                  }
+                 },
+                 {},
+                 {}
+                ]
+               }
+              },
+              "metadata": {
+               "lockupMetadataViewModel": {
+                "title": {
+                 "content": "Crust of Rust: async/await"
+                },
+                "metadata": {
+                 "contentMetadataViewModel": {
+                  "metadataRows": [
+                   {
+                    "metadataParts": [
+                     {
+                      "text": {
+                       "content": "Jon Gjengset"
+                      }
+                     },
+                     {
+                      "text": {
+                       "content": "1.2M views"
+                      }
+                     }
+                    ],
+                    "lockupContentMetadataRowExtension": {
+                     "contentType": "METADATA_ROW_CONTENT_TYPE_BYLINE"
+                    }
+                   }
+                  ],
+                  "delimiter": " • "
+                 }
+                }
+               }
+              },
+              "contentId": "8KkKuTCFvzI",
+              "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+              "rendererContext": {
+               "commandContext": {
+                "onTap": {
+                 "innertubeCommand": {
+                  "commandMetadata": {
+                   "webCommandMetadata": {
+                    "url": "/watch?v=8KkKuTCFvzI",
+                    "webPageType": "WEB_PAGE_TYPE_WATCH",
+                    "rootVe": 3832
+                   }
+                  },
+                  "watchEndpoint": {
+                   "videoId": "8KkKuTCFvzI"
+                  }
+                 }
+                }
+               }
+              }
+             }
+            },
+            {
+             "lockupViewModel": {
+              "contentImage": {
+               "thumbnailViewModel": {
+                "overlays": [
+                 {
+                  "thumbnailBottomOverlayViewModel": {
+                   "badges": [
+                    {
+                     "thumbnailBadgeViewModel": {
+                      "text": "Shorts",
+                      "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT",
+                      "rendererContext": {}
+                     }
+                    }
+                   ]
+                  }
+                 },
+                 {},
+                 {}
+                ]
+               }
+              },
+              "metadata": {
+               "lockupMetadataViewModel": {
+                "title": {
+                 "content": "Another short clip"
+                },
+                "metadata": {
+                 "contentMetadataViewModel": {
+                  "metadataRows": [
+                   {
+                    "metadataParts": [
+                     {
+                      "text": {
+                       "content": "TED"
+                      }
+                     },
+                     {
+                      "text": {
+                       "content": "1.2M views"
+                      }
+                     }
+                    ],
+                    "lockupContentMetadataRowExtension": {
+                     "contentType": "METADATA_ROW_CONTENT_TYPE_BYLINE"
+                    }
+                   }
+                  ],
+                  "delimiter": " • "
+                 }
+                }
+               }
+              },
+              "contentId": "Sh0rtVid003",
+              "contentType": "LOCKUP_CONTENT_TYPE_SHORT",
+              "rendererContext": {
+               "commandContext": {
+                "onTap": {
+                 "innertubeCommand": {
+                  "commandMetadata": {
+                   "webCommandMetadata": {
+                    "url": "/shorts/Sh0rtVid003",
+                    "webPageType": "WEB_PAGE_TYPE_SHORTS",
+                    "rootVe": 37414
+                   }
+                  },
+                  "reelWatchEndpoint": {
+                   "videoId": "Sh0rtVid003"
+                  }
+                 }
+                }
+               }
+              }
+             }
+            }
+           ],
+           "header": {
+            "itemSectionHeaderRenderer": {
+             "title": {
+              "runs": [
+               {
+                "text": "Yesterday"
+               }
+              ]
+             }
+            }
+           }
+          }
+         },
+         {
+          "itemSectionRenderer": {
+           "contents": [
+            {
+             "lockupViewModel": {
+              "contentImage": {
+               "thumbnailViewModel": {
+                "overlays": [
+                 {
+                  "thumbnailBottomOverlayViewModel": {
+                   "badges": [
+                    {
+                     "thumbnailBadgeViewModel": {
+                      "text": "21:02",
+                      "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT",
+                      "rendererContext": {}
+                     }
+                    }
+                   ]
+                  }
+                 },
+                 {},
+                 {}
+                ]
+               }
+              },
+              "metadata": {
+               "lockupMetadataViewModel": {
+                "title": {
+                 "content": "Your body language may shape who you are"
+                },
+                "metadata": {
+                 "contentMetadataViewModel": {
+                  "metadataRows": [
+                   {
+                    "metadataParts": [
+                     {
+                      "text": {
+                       "content": "TED"
+                      }
+                     },
+                     {
+                      "text": {
+                       "content": "1.2M views"
+                      }
+                     }
+                    ],
+                    "lockupContentMetadataRowExtension": {
+                     "contentType": "METADATA_ROW_CONTENT_TYPE_BYLINE"
+                    }
+                   }
+                  ],
+                  "delimiter": " • "
+                 }
+                }
+               }
+              },
+              "contentId": "Ks-_Mh1QhMc",
+              "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+              "rendererContext": {
+               "commandContext": {
+                "onTap": {
+                 "innertubeCommand": {
+                  "commandMetadata": {
+                   "webCommandMetadata": {
+                    "url": "/watch?v=Ks-_Mh1QhMc",
+                    "webPageType": "WEB_PAGE_TYPE_WATCH",
+                    "rootVe": 3832
+                   }
+                  },
+                  "watchEndpoint": {
+                   "videoId": "Ks-_Mh1QhMc"
+                  }
+                 }
+                }
+               }
+              }
+             }
+            }
+           ],
+           "header": {
+            "itemSectionHeaderRenderer": {
+             "title": {
+              "simpleText": "Sunday"
+             }
+            }
+           }
+          }
+         },
+         {
+          "itemSectionRenderer": {
+           "contents": [
+            {
+             "lockupViewModel": {
+              "contentImage": {
+               "thumbnailViewModel": {
+                "overlays": [
+                 {
+                  "thumbnailBottomOverlayViewModel": {
+                   "badges": [
+                    {
+                     "thumbnailBadgeViewModel": {
+                      "text": "1:30:10",
+                      "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT",
+                      "rendererContext": {}
+                     }
+                    }
+                   ]
+                  }
+                 },
+                 {},
+                 {}
+                ]
+               }
+              },
+              "metadata": {
+               "lockupMetadataViewModel": {
+                "title": {
+                 "content": "Rust for Rustaceans: interior mutability"
+                },
+                "metadata": {
+                 "contentMetadataViewModel": {
+                  "metadataRows": [
+                   {
+                    "metadataParts": [
+                     {
+                      "text": {
+                       "content": "Jon Gjengset"
+                      }
+                     },
+                     {
+                      "text": {
+                       "content": "1.2M views"
+                      }
+                     }
+                    ],
+                    "lockupContentMetadataRowExtension": {
+                     "contentType": "METADATA_ROW_CONTENT_TYPE_BYLINE"
+                    }
+                   }
+                  ],
+                  "delimiter": " • "
+                 }
+                }
+               }
+              },
+              "contentId": "rQ55cwW6Kds",
+              "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+              "rendererContext": {
+               "commandContext": {
+                "onTap": {
+                 "innertubeCommand": {
+                  "commandMetadata": {
+                   "webCommandMetadata": {
+                    "url": "/watch?v=rQ55cwW6Kds",
+                    "webPageType": "WEB_PAGE_TYPE_WATCH",
+                    "rootVe": 3832
+                   }
+                  },
+                  "watchEndpoint": {
+                   "videoId": "rQ55cwW6Kds"
+                  }
+                 }
+                }
+               }
+              }
+             }
+            },
+            {
+             "lockupViewModel": {
+              "contentImage": {
+               "thumbnailViewModel": {
+                "overlays": [
+                 {
+                  "thumbnailBottomOverlayViewModel": {
+                   "badges": [
+                    {
+                     "thumbnailBadgeViewModel": {
+                      "text": "5:55",
+                      "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT",
+                      "rendererContext": {}
+                     }
+                    }
+                   ]
+                  }
+                 },
+                 {},
+                 {}
+                ]
+               }
+              },
+              "metadata": {
+               "lockupMetadataViewModel": {
+                "title": {
+                 "content": "Bohemian Rhapsody"
+                },
+                "metadata": {
+                 "contentMetadataViewModel": {
+                  "metadataRows": [
+                   {
+                    "metadataParts": [
+                     {
+                      "text": {
+                       "content": "Queen - Topic"
+                      }
+                     },
+                     {
+                      "text": {
+                       "content": "1.2M views"
+                      }
+                     }
+                    ],
+                    "lockupContentMetadataRowExtension": {
+                     "contentType": "METADATA_ROW_CONTENT_TYPE_BYLINE"
+                    }
+                   }
+                  ],
+                  "delimiter": " • "
+                 }
+                }
+               }
+              },
+              "contentId": "fJ9rUzIMcZQ",
+              "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+              "rendererContext": {
+               "commandContext": {
+                "onTap": {
+                 "innertubeCommand": {
+                  "commandMetadata": {
+                   "webCommandMetadata": {
+                    "url": "/watch?v=fJ9rUzIMcZQ",
+                    "webPageType": "WEB_PAGE_TYPE_WATCH",
+                    "rootVe": 3832
+                   }
+                  },
+                  "watchEndpoint": {
+                   "videoId": "fJ9rUzIMcZQ"
+                  }
+                 }
+                }
+               }
+              }
+             }
+            }
+           ],
+           "header": {
+            "itemSectionHeaderRenderer": {
+             "title": {
+              "simpleText": "Dec 8"
+             }
+            }
+           }
+          }
+         },
+         {
+          "continuationItemRenderer": {
+           "trigger": "CONTINUATION_TRIGGER_ON_ITEM_SHOWN",
+           "continuationEndpoint": {
+            "commandMetadata": {
+             "webCommandMetadata": {
+              "sendPost": true,
+              "apiUrl": "/youtubei/v1/browse"
+             }
+            },
+            "continuationCommand": {
+             "token": "HISTORY_PAGE_2_TOKEN",
+             "request": "CONTINUATION_REQUEST_TYPE_BROWSE"
+            }
+           }
+          }
+         }
+        ]
+       }
+      },
+      "tabIdentifier": "FEhistory",
+      "accessibility": {
+       "accessibilityData": {
+        "label": "history"
+       }
+      }
+     }
+    }
+   ]
+  }
+ }
+}

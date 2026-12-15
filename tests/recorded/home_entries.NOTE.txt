@@ -1,7 +1,7 @@
 home_entries.json is HAND-WRITTEN, not captured from a real ':ytrec' run.
 
-It mimics the flat entry shape that yt-dlp's other feeds (history_entries.json,
-liked_entries.json) produce: "_type": "url", "ie_key", "id", "url", "title",
+It mimics the flat entry shape that yt-dlp's other feeds (liked_entries.json)
+produce: "_type": "url", "ie_key", "id", "url", "title",
 "channel"/"uploader", "duration". The opt-in live test
 tests/live/test_session_live.py::test_home_feed_raw_entries_have_the_shape_the_adapter_relies_on checks the
 shape the code relies on against a real logged-in session. Replace this file with

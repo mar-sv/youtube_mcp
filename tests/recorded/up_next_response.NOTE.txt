@@ -1,12 +1,14 @@
 up_next_response.json was CAPTURED LOGGED OUT, then HAND-EDITED.
 
 It is a real response of YouTube's internal `next` endpoint for dQw4w9WgXcQ, but
-recorded without a logged-in session (so not personalised). Two hand edits:
+recorded without a logged-in session (so not personalised). Hand edits:
 - responseContext.mainAppWebResponseContext.loggedOut was set to false (tests flip
   it back to true to exercise the logged-out path).
 - A synthetic reelShelfRenderer holding one shortsLockupViewModel, video ID
   Sh0rtVid001, was added to the secondary results to exercise Shorts linked as
   /shorts/.
+- Tracking params (clickTrackingParams, trackingParams, loggingDirectives,
+  serializedContextData, visitorData) were stripped.
 The opt-in live test
 tests/live/test_session_live.py::test_reads_up_next_from_the_internal_endpoint
 checks the real, logged-in endpoint. Replace this file with a logged-in capture

@@ -3,7 +3,7 @@
 import logging
 import re
 from collections.abc import Callable, Generator, Iterator
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Protocol
 
 from pydantic import BaseModel
@@ -54,6 +54,16 @@ class SessionExpired(SessionUnavailable):
         super().__init__(
             "Your YouTube session in Firefox is missing or has expired: "
             "open Firefox and visit YouTube (log in if asked), then try again."
+        )
+
+
+class HistoryUnreadable(SessionUnavailable):
+    """YouTube's Watch history page loaded, but in a layout the parser can't read."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "Your YouTube Watch history could not be read: YouTube has likely changed the "
+            "page's layout, and youtube_mcp needs an update to read it again."
         )
 
 
@@ -113,15 +123,57 @@ class FirefoxSession:
     """Real session adapter: yt-dlp with cookies from a Firefox profile.
 
     `profile` is a Firefox profile name or path (YOUTUBE_MCP_FIREFOX_PROFILE); None means the
-    default profile. Tests pass a fake `ydl_class` in place of yt_dlp.YoutubeDL.
+    default profile. Tests pass a fake `ydl_class` in place of yt_dlp.YoutubeDL, and `now`,
+    the current local time (timezone-aware), which resolves Watch days.
     """
 
-    def __init__(self, profile: str | None = None, *, ydl_class: Callable[..., Any] = YoutubeDL):
+    def __init__(
+        self,
+        profile: str | None = None,
+        *,
+        ydl_class: Callable[..., Any] = YoutubeDL,
+        now: Callable[[], datetime] = lambda: datetime.now().astimezone(),
+    ):
         self._profile = profile
         self._ydl_class = ydl_class
+        self._now = now
 
-    def watch_history(self) -> Iterator[HistoryEntry]:
-        return self._entries(":ythis")
+    def watch_history(self) -> Generator[HistoryEntry]:
+        # Read from the internal browse endpoint, not yt-dlp's ':ythis' (ADR 0002).
+        try:
+            yield from self._history()
+        except YoutubeDLError as e:
+            self._raise_if_session_error(e)
+            raise
+
+    def _history(self) -> Iterator[HistoryEntry]:
+        logger = _YtDlpLogger()
+        with self._ydl_class(self._params(logger)) as ydl:
+            youtube: Any = ydl.get_info_extractor("Youtube")
+            youtube.initialize()
+            if not youtube.is_authenticated:
+                raise SessionExpired()
+            query: dict[str, Any] = {"browseId": "FEhistory"}
+            day: date | None = None
+            seen_tokens: set[str] = set()
+            while True:
+                # Per page: a long read can cross midnight, which moves "Today".
+                zone, offset_minutes, today = _request_zone(self._now())
+                context = youtube._extract_context()
+                # yt-dlp forces UTC; ask for local days instead, with English day headers.
+                context["client"].update(
+                    {"hl": "en", "timeZone": zone, "utcOffsetMinutes": offset_minutes}
+                )
+                response = youtube._call_api("browse", query, "FEhistory", context=context)
+                logger.raise_if_cookies_rejected()
+                history_page = _history_page(response, today, day)
+                yield from history_page.entries
+                token = history_page.continuation
+                if not token or token in seen_tokens:
+                    return
+                seen_tokens.add(token)
+                day = history_page.last_day
+                query = {"continuation": token}
 
     def liked_videos(self) -> Iterator[HistoryEntry]:
         return self._entries(":ytfav")
@@ -179,7 +231,7 @@ class FirefoxSession:
         }
 
     def _feed(self, feed: str, check_login: bool) -> Iterator[dict[str, Any]]:
-        """The flat entries of a yt-dlp feed keyword such as ':ythis', fetched lazily."""
+        """The flat entries of a yt-dlp feed keyword such as ':ytfav', fetched lazily."""
         logger = _YtDlpLogger()
         with self._ydl_class(self._params(logger)) as ydl:
             # yt-dlp's login test: LOGIN_INFO and a SAPISID cookie for youtube.com.
@@ -282,12 +334,229 @@ def _is_shorts_command(command: Any) -> bool:
     )
 
 
-def _get(node: Any, *path: str) -> Any:
-    """`node[path[0]][path[1]]...`, or None where the path doesn't exist."""
+def _request_zone(now: datetime) -> tuple[str, int, date]:
+    """The timezone to request the Watch history in, its UTC offset in minutes, and today
+    there. YouTube files the history by the IANA `timeZone` (it ignores utcOffsetMinutes),
+    and Python can't name the local zone portably, so a whole-hour local offset is sent as
+    its fixed-offset zone ("Etc/GMT-1" is UTC+1). Other offsets fall back to UTC days."""
+    offset = now.utcoffset() or timedelta()
+    hours, rest = divmod(offset, timedelta(hours=1))
+    if rest or not -12 <= hours <= 14:
+        return "UTC", 0, now.astimezone(UTC).date()
+    return ("UTC" if hours == 0 else f"Etc/GMT{-hours:+d}"), hours * 60, now.date()
+
+
+class _HistoryPage(BaseModel):
+    entries: list[HistoryEntry]
+    continuation: str | None
+    last_day: date | None
+    """The Watch day of the page's last section, for a next page that continues it."""
+
+
+def _history_page(response: Any, today: date, day: date | None) -> _HistoryPage:
+    """The entries and continuation token of an FEhistory page (first or continuation).
+
+    `day` is the Watch day a headerless first section continues. Raises SessionExpired for
+    a logged-out answer, and HistoryUnreadable when the page has neither an entry nor a
+    continuation, unless it shows the empty-state message (an empty or paused Watch
+    history).
+    """
+    context = _get(response, "responseContext", "mainAppWebResponseContext")
+    if isinstance(context, dict) and context.get("loggedOut"):
+        raise SessionExpired()
+    items = _get(
+        _get(response, "contents", "twoColumnBrowseResultsRenderer", "tabs"), 0, "tabRenderer",
+        "content", "sectionListRenderer", "contents",
+    )  # fmt: skip
+    if items is None:
+        actions = _get(response, "onResponseReceivedActions")
+        items = [
+            item
+            for action in (actions if isinstance(actions, list) else [])
+            for item in _get(action, "appendContinuationItemsAction", "continuationItems") or []
+        ]
+    entries: list[HistoryEntry] = []
+    continuation: str | None = None
+    message = False
+    for item in items if isinstance(items, list) else []:
+        token = _get(item, "continuationItemRenderer", "continuationEndpoint",
+                     "continuationCommand", "token")  # fmt: skip
+        if isinstance(token, str) and token:
+            continuation = token
+        section = _get(item, "itemSectionRenderer")
+        if not isinstance(section, dict):
+            continue
+        header = _get(section, "header", "itemSectionHeaderRenderer", "title")
+        if header is not None:
+            day = watch_day(_text(header), today)
+        for video in _history_videos(section.get("contents")):
+            entries.append(video.model_copy(update={"watch_day": day}))
+        contents = section.get("contents")
+        message = message or any(
+            _get(c, "messageRenderer", "style", "value") == "RENDER_STYLE_EMPTY_STATE"
+            for c in (contents if isinstance(contents, list) else [])
+        )
+    if not entries and not continuation and not message:
+        raise HistoryUnreadable()
+    return _HistoryPage(entries=entries, continuation=continuation, last_day=day)
+
+
+def _history_videos(items: Any) -> Iterator[HistoryEntry]:
+    """The videos in a Watch history day section, in order: video lockups and Shorts
+    (shortsLockupViewModel, anywhere in the section, e.g. in a Shorts shelf)."""
+    if isinstance(items, list):
+        for item in items:
+            yield from _history_videos(item)
+        return
+    if not isinstance(items, dict):
+        return
+    for key, value in items.items():
+        if key == "lockupViewModel" and isinstance(value, dict):
+            if entry := _lockup_entry(value):
+                yield entry
+        elif key == "shortsLockupViewModel" and isinstance(value, dict):
+            if entry := _shorts_entry(value):
+                yield entry
+        else:
+            yield from _history_videos(value)
+
+
+_VIDEO_LOCKUPS = ("LOCKUP_CONTENT_TYPE_VIDEO", "LOCKUP_CONTENT_TYPE_SHORT")
+
+
+def _lockup_entry(lockup: dict[str, Any]) -> HistoryEntry | None:
+    video_id = lockup.get("contentId")
+    content_type = lockup.get("contentType")
+    if content_type not in _VIDEO_LOCKUPS or not (
+        isinstance(video_id, str) and _ID.fullmatch(video_id)
+    ):
+        return None
+    command = _get(lockup, "rendererContext", "commandContext", "onTap", "innertubeCommand")
+    short = content_type == "LOCKUP_CONTENT_TYPE_SHORT" or _is_shorts_command(command)
+    meta = _get(lockup, "metadata", "lockupMetadataViewModel")
+    rows = _get(meta, "metadata", "contentMetadataViewModel", "metadataRows")
+    channel = _text(_get(_get(_get(rows, 0, "metadataParts"), 0), "text"))
+    return _entry(
+        video_id,
+        title=_text(_get(meta, "title")),
+        channel=channel,
+        duration_seconds=_duration(lockup.get("contentImage")),
+        short=short,
+    )
+
+
+def _shorts_entry(lockup: dict[str, Any]) -> HistoryEntry | None:
+    video_id = _get(lockup, "onTap", "innertubeCommand", "reelWatchEndpoint", "videoId")
+    if not (isinstance(video_id, str) and _ID.fullmatch(video_id)):
+        return None
+    title = _text(_get(lockup, "overlayMetadata", "primaryText"))
+    # Shorts shelf items don't name their channel.
+    return _entry(video_id, title=title, channel="", duration_seconds=None, short=True)
+
+
+def _entry(
+    video_id: str, *, title: str, channel: str, duration_seconds: int | None, short: bool
+) -> HistoryEntry:
+    path = f"shorts/{video_id}" if short else f"watch?v={video_id}"
+    url = f"https://www.youtube.com/{path}"
+    return HistoryEntry(
+        id=video_id,
+        title=title,
+        channel=channel,
+        url=url,
+        duration_seconds=duration_seconds,
+        music_play=is_music_play(channel, url),
+        short=short or is_short(url, duration_seconds),
+    )
+
+
+_DURATION = re.compile(r"(?:(\d+):)?(\d{1,2}):(\d{2})")
+
+
+def _duration(node: Any) -> int | None:
+    """Seconds of the first duration badge ("1:02:03", "4:13") found in `node`."""
+    if isinstance(node, list):
+        for item in node:
+            if (found := _duration(item)) is not None:
+                return found
+        return None
+    if not isinstance(node, dict):
+        return None
+    badge = _get(node, "thumbnailBadgeViewModel", "text")
+    if isinstance(badge, str) and (m := _DURATION.fullmatch(badge.strip())):
+        hours, minutes, seconds = (int(g or 0) for g in m.groups())
+        return hours * 3600 + minutes * 60 + seconds
+    return _duration(list(node.values()))
+
+
+_WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+_log = logging.getLogger(__name__)
+
+
+def watch_day(header: str, today: date) -> date | None:
+    """The Watch day a Watch history day header ("Today", "Monday", "Dec 8",
+    "Dec 8, 2024") names, read in English against local `today`; None, with a warning,
+    for any other header."""
+    text = header.strip()
+    lower = text.lower()
+    if lower == "today":
+        return today
+    if lower == "yesterday":
+        return today - timedelta(days=1)
+    if lower in _WEEKDAYS:
+        # The latest past day with that name: today's own name means a week ago.
+        back = (today.weekday() - _WEEKDAYS.index(lower) - 1) % 7 + 1
+        return today - timedelta(days=back)
+    for fmt in ("%b %d, %Y", "%B %d, %Y"):
+        try:
+            return datetime.strptime(text, fmt).date()
+        except ValueError:
+            pass
+    for fmt in ("%b %d", "%B %d"):
+        try:
+            # Parsed with a year, as a bare "Feb 29" fails in strptime's default 1900.
+            month_day = datetime.strptime(f"{text} 2000", f"{fmt} %Y").date()
+        except ValueError:
+            continue
+        for year in (today.year, today.year - 1):
+            try:
+                day = month_day.replace(year=year)
+            except ValueError:
+                continue
+            if day <= today:
+                return day
+        break
+    _log.warning("Unrecognised Watch history day header %r: no Watch day", header)
+    return None
+
+
+def _text(node: Any) -> str:
+    """The text of a YouTube text node: {"content"}, {"simpleText"} or {"runs": [...]}."""
+    if isinstance(node, str):
+        return node
+    if not isinstance(node, dict):
+        return ""
+    for key in ("content", "simpleText"):
+        if isinstance(node.get(key), str):
+            return node[key]
+    runs = node.get("runs")
+    if isinstance(runs, list):
+        return "".join(r.get("text", "") for r in runs if isinstance(r, dict))
+    return ""
+
+
+def _get(node: Any, *path: str | int) -> Any:
+    """`node[path[0]][path[1]]...`, or None where the path doesn't exist. Integer keys
+    index lists."""
     for key in path:
-        if not isinstance(node, dict):
+        if isinstance(key, int):
+            if not isinstance(node, list) or not -len(node) <= key < len(node):
+                return None
+            node = node[key]
+        elif isinstance(node, dict):
+            node = node.get(key)
+        else:
             return None
-        node = node.get(key)
     return node
 
 
