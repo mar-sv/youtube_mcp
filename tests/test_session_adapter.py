@@ -13,6 +13,7 @@ from yt_dlp.cookies import CookieLoadError
 from yt_dlp.utils import DownloadError, ExtractorError
 
 from tests.conftest import MakeServer
+from tests.fakes import FakeDataApi, video
 from youtube_mcp.session import FirefoxSession
 
 RECORDED = Path(__file__).parent / "recorded"
@@ -23,12 +24,13 @@ INVALID_COOKIES = (
 
 HISTORY_PAGE = "https://www.youtube.com/feed/history"
 LIKED_PAGE = "https://www.youtube.com/playlist?list=LL"
+HOME_PAGE = "https://www.youtube.com/feed/recommended"
 
 
 class FakeYtDlp:
-    """Stands in for yt_dlp.YoutubeDL: ':ythis' and ':ytfav' resolve to their feed pages,
-    whose entries (`entries` and `liked`) are replayed lazily. Optionally raises, or logs a
-    warning while paging."""
+    """Stands in for yt_dlp.YoutubeDL: ':ythis', ':ytfav' and ':ytrec' resolve to their feed
+    pages, whose entries (`entries`, `liked` and `home`) are replayed lazily. Optionally
+    raises, or logs a warning while paging."""
 
     def __init__(
         self,
@@ -36,8 +38,9 @@ class FakeYtDlp:
         error: Exception | None = None,
         warning: str | None = None,
         liked: Iterable[dict[str, Any]] = (),
+        home: Iterable[dict[str, Any]] = (),
     ):
-        self.pages = {HISTORY_PAGE: list(entries), LIKED_PAGE: list(liked)}
+        self.pages = {HISTORY_PAGE: list(entries), LIKED_PAGE: list(liked), HOME_PAGE: list(home)}
         self.error = error
         self.warning = warning
         self.params: dict[str, Any] = {}
@@ -64,6 +67,8 @@ class FakeYtDlp:
             return {"_type": "url", "url": HISTORY_PAGE}
         if url == ":ytfav":
             return {"_type": "url", "url": LIKED_PAGE, "ie_key": "YoutubeTab"}
+        if url == ":ytrec":
+            return {"_type": "url", "url": HOME_PAGE, "ie_key": "YoutubeTab"}
         return {"_type": "playlist", "id": url, "entries": self._pages(self.pages[url])}
 
     def _pages(self, entries: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:
@@ -157,6 +162,38 @@ async def test_imports_recorded_liked_videos_feed(make_server: MakeServer):
             "url": "https://www.youtube.com/watch?v=Ks-_Mh1QhMc",
         },
     ]
+
+
+async def test_reads_recorded_home_feed(make_server: MakeServer):
+    ytdlp = FakeYtDlp(home=recorded("home_entries.json"))
+    data_api = FakeDataApi(
+        [
+            video("rQ55cwW6Kds", "Rust for Rustaceans: interior mutability", "Jon Gjengset", 5410),
+            video("tPEE9ZwTmy0", "Shortest video on YouTube", "", 19),
+            video("Ks-_Mh1QhMc", "Your body language may shape who you are", "TED", 1262),
+        ]
+    )
+
+    async with Client(make_server(data_api, session_=FirefoxSession(ydl_class=ytdlp))) as c:
+        found = await c.call_tool("get_home_feed", {"include_seen": True})
+
+    assert ytdlp.urls == [":ytrec", HOME_PAGE]
+    assert found.structured_content is not None
+    # The Short (/shorts/ link) is left out unfetched; the playlist entry is not a video.
+    assert [i["id"] for i in found.structured_content["items"]] == ["rQ55cwW6Kds", "Ks-_Mh1QhMc"]
+    assert data_api.calls == [["rQ55cwW6Kds", "Ks-_Mh1QhMc"]]
+
+
+async def test_home_feed_login_required_becomes_open_firefox_hint(make_server: MakeServer):
+    error = DownloadError(
+        "ERROR: [youtube:recommended] :ytrec: Login details are needed to download this "
+        "content. Use --cookies-from-browser or --cookies for the authentication."
+    )
+    session = FirefoxSession(ydl_class=FakeYtDlp(error=error))
+
+    async with Client(make_server(session_=session)) as c:
+        with pytest.raises(ToolError, match="open Firefox and visit YouTube"):
+            await c.call_tool("get_home_feed", {"include_seen": True})
 
 
 async def test_reads_cookies_from_the_configured_profile(make_server: MakeServer):

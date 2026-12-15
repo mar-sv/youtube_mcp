@@ -68,6 +68,13 @@ class YouTubeSession(Protocol):
         """
         ...
 
+    def home_feed(self) -> Iterator[HistoryEntry]:
+        """The user's YouTube home feed, top first, fetched lazily page by page.
+
+        Raises SessionUnavailable when the session can't be used.
+        """
+        ...
+
 
 _ID = re.compile(r"[A-Za-z0-9_-]{11}")
 _AUTH_ERROR = re.compile(r"log ?in|sign in|cookies|authenticat", re.IGNORECASE)
@@ -90,6 +97,9 @@ class FirefoxSession:
 
     def liked_videos(self) -> Iterator[HistoryEntry]:
         return self._entries(":ytfav")
+
+    def home_feed(self) -> Iterator[HistoryEntry]:
+        return self._entries(":ytrec")
 
     def _entries(self, feed: str) -> Iterator[HistoryEntry]:
         """Video entries of a feed keyword, with yt-dlp errors mapped to SessionUnavailable."""

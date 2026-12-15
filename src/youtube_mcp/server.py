@@ -4,6 +4,7 @@ import logging
 import threading
 from collections.abc import Callable
 from datetime import datetime, timedelta
+from itertools import islice
 from typing import Annotated
 
 from fastmcp import FastMCP
@@ -33,6 +34,8 @@ lose those for good. A run of stored entries is a safe sign that the rest is alr
 """
 WATCH_HISTORY_SOURCE = "watch_history"
 LIKED_SOURCE = "liked_videos"
+HOME_FEED_ENTRIES = 50
+"""get_home_feed reads this many home feed entries: one Data API details batch."""
 SHORT_MAX_SECONDS = 60
 """A video this long or shorter is a Short."""
 
@@ -245,13 +248,20 @@ def create_server(
         return details
 
     def video_list(
-        ids: list[str], *, include_seen: bool, include_shorts: bool, limit: int
+        ids: list[str],
+        *,
+        include_seen: bool,
+        include_shorts: bool,
+        limit: int,
+        shorts: set[str] | None = None,
     ) -> VideoList:
         """The shared result pipeline for search, home feed and Up next.
 
         Takes candidate IDs, best first. Leaves out Seen videos unless `include_seen`,
         then enriches the rest with details (cache first, one Data API batch for the rest)
-        and leaves out Shorts unless `include_shorts`.
+        and leaves out Shorts unless `include_shorts`. `shorts` holds IDs known to be
+        Shorts by their /shorts/ link: Shorts whatever their duration, and left out
+        before enrichment, so they spend no quota.
         """
         ids = list(dict.fromkeys(ids))
         notice = None
@@ -262,13 +272,17 @@ def create_server(
             ids = [i for i in ids if i not in seen]
             if seen:
                 left_out.append(f"{len(seen)} Seen videos (pass include_seen=true to include)")
+        linked_shorts = 0
+        if not include_shorts and shorts:
+            linked_shorts = sum(i in shorts for i in ids)
+            ids = [i for i in ids if i not in shorts]
         details = get_details(ids) if ids else {}
         found = [d for d in (details.get(i) for i in ids) if d is not None]
         if not include_shorts:
-            shorts = [d for d in found if _is_short(d)]
+            short_count = linked_shorts + sum(_is_short(d) for d in found)
             found = [d for d in found if not _is_short(d)]
-            if shorts:
-                left_out.append(f"{len(shorts)} Shorts (pass include_shorts=true to include)")
+            if short_count:
+                left_out.append(f"{short_count} Shorts (pass include_shorts=true to include)")
         items = [
             VideoItem(
                 id=d.id,
@@ -321,6 +335,39 @@ def create_server(
             raise ToolError(str(e)) from e
         return video_list(
             found, include_seen=include_seen, include_shorts=include_shorts, limit=limit
+        )
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Get home feed",
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=True,
+        )
+    )
+    def get_home_feed(
+        include_seen: Annotated[
+            bool, Field(description="Also return Seen videos (in the Watch history).")
+        ] = False,
+        include_shorts: Annotated[bool, Field(description="Also return Shorts.")] = False,
+        limit: Annotated[int, Field(description="Most results to return.", ge=1, le=50)] = 10,
+    ) -> VideoList:
+        """Get the user's YouTube home feed: what YouTube currently thinks they'd like.
+
+        Returns ID, title, channel, duration and URL of each video, top of the feed first.
+        Seen videos and Shorts are left out unless asked for.
+        """
+        try:
+            feed = list(islice(session.home_feed(), HOME_FEED_ENTRIES))
+        except SessionUnavailable as e:
+            raise ToolError(str(e)) from e
+        return video_list(
+            [e.id for e in feed],
+            include_seen=include_seen,
+            include_shorts=include_shorts,
+            limit=limit,
+            shorts={e.id for e in feed if "/shorts/" in e.url},
         )
 
     @mcp.tool(

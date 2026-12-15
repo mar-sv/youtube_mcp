@@ -43,3 +43,18 @@ def test_reads_the_newest_liked_videos():
         assert len(entry.id) == 11
         assert entry.title
         assert entry.url.startswith("https://www.youtube.com/")
+
+
+def test_reads_the_top_of_the_home_feed():
+    session = FirefoxSession(os.environ.get("YOUTUBE_MCP_FIREFOX_PROFILE") or None)
+
+    try:
+        entries = list(islice(session.home_feed(), 5))
+    except SessionUnavailable as e:
+        pytest.fail(str(e))
+
+    assert entries, "Home feed is empty: is the Firefox session logged in?"
+    for entry in entries:
+        assert len(entry.id) == 11
+        assert entry.title
+        assert entry.url.startswith("https://www.youtube.com/")
