@@ -214,3 +214,23 @@ class Store:
                 "INSERT OR REPLACE INTO refreshes (source, refreshed_at) VALUES (?, ?)",
                 (source, at.isoformat()),
             )
+
+    def all_watched(self) -> list[Watched]:
+        """The whole stored Watch history, newest first."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT id, title, channel, url, duration_seconds, watched_at "
+                "FROM watch_history ORDER BY seq DESC"
+            ).fetchall()
+        keys = ("id", "title", "channel", "url", "duration_seconds", "watched_at")
+        return [Watched.model_validate(dict(zip(keys, row, strict=True))) for row in rows]
+
+    def all_liked(self) -> list[Liked]:
+        """All stored Liked videos, most recently liked first."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT id, title, channel, url, duration_seconds FROM liked_videos "
+                "ORDER BY position"
+            ).fetchall()
+        keys = ("id", "title", "channel", "url", "duration_seconds")
+        return [Liked.model_validate(dict(zip(keys, row, strict=True))) for row in rows]

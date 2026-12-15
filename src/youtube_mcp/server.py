@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from youtube_mcp.data_api import DataApi, DataApiError, VideoDetails
 from youtube_mcp.session import HistoryEntry, SessionExpired, SessionUnavailable, YouTubeSession
 from youtube_mcp.store import Store
+from youtube_mcp.taste import TasteProfile, taste_profile
 from youtube_mcp.video_ids import parse_video_id
 
 Clock = Callable[[], datetime]
@@ -320,6 +321,27 @@ def create_server(
             else None
         )
         return LikedList(items=items[:limit], hint=hint, notice=notice)
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Get taste profile",
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=False,
+        )
+    )
+    def get_taste_profile() -> TasteProfile:
+        """Summarise the user's YouTube taste: top channels and topics from the Watch
+        history and Liked videos, weighted towards recent viewing, Liked videos counting
+        more than plain watches. Shorts and Music plays don't count.
+
+        Call it first when suggesting videos, instead of loading the whole Watch history.
+        """
+        notice = refresh_if_stale()
+        found = taste_profile(store.all_watched(), store.all_liked())
+        found.notice = notice
+        return found
 
     return mcp
 
