@@ -37,17 +37,24 @@ class FakeDataApi:
 
 
 class FakeSession:
-    """In-memory YouTube session. `history` is the Watch history feed, newest first."""
+    """In-memory YouTube session. `history` is the Watch history feed and `liked` the
+    Liked videos feed, both newest first."""
 
-    def __init__(self, history: Iterable[HistoryEntry] = ()):
+    def __init__(self, history: Iterable[HistoryEntry] = (), liked: Iterable[HistoryEntry] = ()):
         self.history = list(history)
+        self.liked = list(liked)
         self.expired = False
         self.history_reads = 0
+        self.liked_reads = 0
         self.entries_read = 0
 
     def watch(self, *entries: HistoryEntry) -> None:
         """Put entries at the top of the feed, as watching them would."""
         self.history[:0] = entries
+
+    def like(self, *entries: HistoryEntry) -> None:
+        """Put entries at the top of the Liked videos feed, as liking them would."""
+        self.liked[:0] = entries
 
     def watch_history(self) -> Iterator[HistoryEntry]:
         self.history_reads += 1
@@ -56,6 +63,12 @@ class FakeSession:
         for entry in self.history:
             self.entries_read += 1
             yield entry
+
+    def liked_videos(self) -> Iterator[HistoryEntry]:
+        self.liked_reads += 1
+        if self.expired:
+            raise SessionExpired()
+        yield from self.liked
 
 
 class FakeClock:

@@ -32,6 +32,7 @@ video on top of the feed, above videos watched since the last refresh; stopping 
 lose those for good. A run of stored entries is a safe sign that the rest is already stored.
 """
 WATCH_HISTORY_SOURCE = "watch_history"
+LIKED_SOURCE = "liked_videos"
 SHORT_MAX_SECONDS = 60
 """A video this long or shorter is a Short."""
 
@@ -77,9 +78,27 @@ class HistorySearch(BaseModel):
     )
 
 
+class LikedItem(BaseModel):
+    id: str
+    title: str
+    channel: str
+    url: str
+
+
+class LikedList(BaseModel):
+    items: list[LikedItem]
+    hint: str | None = Field(None, description="Set when more Liked videos exist than returned.")
+    notice: str | None = Field(
+        None, description="Set when the Liked videos could not be refreshed; data may be stale."
+    )
+
+
 class RefreshResult(BaseModel):
     watch_history_added: int
     watch_history_total: int
+    liked_added: int
+    liked_removed: int = Field(description="Videos no longer liked, removed from the store.")
+    liked_total: int
 
 
 def create_server(
@@ -97,7 +116,6 @@ def create_server(
         consecutive stored entries. Rewatched videos move to the top. Raises
         SessionUnavailable.
         """
-        nonlocal failure
         feed: list[tuple[HistoryEntry, int | None]] = []  # entry, stored seq
         ids: set[str] = set()
         stored_run = 0
@@ -118,8 +136,40 @@ def create_server(
         now = clock()
         added = store.record_watched(_watched_since_last_refresh(feed), watched_at=now)
         store.set_last_refresh(WATCH_HISTORY_SOURCE, now)
-        failure = None
         return added
+
+    def refresh_liked() -> tuple[int, int]:
+        """Replace the stored Liked videos with the whole Liked videos feed, so unliked
+        videos disappear. Returns how many were added and removed. Raises
+        SessionUnavailable.
+        """
+        liked: dict[str, HistoryEntry] = {}
+        for entry in session.liked_videos():
+            liked.setdefault(entry.id, entry)
+        if not liked and store.count_liked():
+            # Unliking everything is far less likely than a logged-out session; keep the data.
+            raise SessionExpired()
+        added_removed = store.replace_liked(list(liked.values()))
+        store.set_last_refresh(LIKED_SOURCE, clock())
+        return added_removed
+
+    def refresh_signals() -> RefreshResult:
+        """Refresh every Taste signal. Raises SessionUnavailable."""
+        nonlocal failure
+        history_added = refresh_history()
+        liked_added, liked_removed = refresh_liked()
+        failure = None
+        return RefreshResult(
+            watch_history_added=history_added,
+            watch_history_total=store.count_watched(),
+            liked_added=liked_added,
+            liked_removed=liked_removed,
+            liked_total=store.count_liked(),
+        )
+
+    def is_fresh(now: datetime) -> bool:
+        lasts = [store.last_refresh(s) for s in (WATCH_HISTORY_SOURCE, LIKED_SOURCE)]
+        return all(last is not None and now - last <= STALE_AFTER for last in lasts)
 
     def refresh_if_stale() -> str | None:
         """Refresh Taste signals if the last refresh is over an hour old.
@@ -129,22 +179,21 @@ def create_server(
         nonlocal failure
         with refresh_lock:
             now = clock()
-            last = store.last_refresh(WATCH_HISTORY_SOURCE)
-            if last is not None and now - last <= STALE_AFTER:
+            if is_fresh(now):
                 return None
             if failure is not None and now - failure[0] <= RETRY_AFTER:
                 return failure[1]
             try:
-                refresh_history()
+                refresh_signals()
             except SessionUnavailable as e:
-                log.warning("Watch history refresh skipped: %s", e)
+                log.warning("Taste signal refresh skipped: %s", e)
                 failure = (now, f"Showing stored data; refresh failed. {e}")
                 return failure[1]
             except Exception:
-                log.exception("Watch history refresh failed")
+                log.exception("Taste signal refresh failed")
                 failure = (
                     now,
-                    "Showing stored data; refreshing the Watch history failed unexpectedly.",
+                    "Showing stored data; refreshing the Taste signals failed unexpectedly.",
                 )
                 return failure[1]
         return None
@@ -284,17 +333,17 @@ def create_server(
         )
     )
     def refresh() -> RefreshResult:
-        """Fetch new Watch history entries from the user's YouTube session now.
+        """Fetch new Watch history entries and the current Liked videos from the user's
+        YouTube session now. Videos no longer liked are removed.
 
         Other tools already refresh by themselves when stored data is over an hour old;
         call this only to pick up something watched in the last hour.
         """
         with refresh_lock:
             try:
-                added = refresh_history()
+                return refresh_signals()
             except SessionUnavailable as e:
                 raise ToolError(str(e)) from e
-        return RefreshResult(watch_history_added=added, watch_history_total=store.count_watched())
 
     @mcp.tool(
         annotations=ToolAnnotations(
@@ -335,6 +384,32 @@ def create_server(
             else None
         )
         return HistorySearch(items=items, hint=hint, notice=notice)
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="List Liked videos",
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=False,
+        )
+    )
+    def get_liked(
+        limit: Annotated[int, Field(description="Most videos to return.", ge=1, le=50)] = 10,
+    ) -> LikedList:
+        """List the videos the user gave a thumbs-up on YouTube, most recently liked first.
+
+        A strong Taste signal: use it to learn what the user explicitly enjoyed.
+        """
+        notice = refresh_if_stale()
+        found = store.liked(limit + 1)
+        items = [LikedItem(id=v.id, title=v.title, channel=v.channel, url=v.url) for v in found]
+        hint = (
+            f"Showing the {limit} most recently liked videos; more exist. Raise limit to see more."
+            if len(found) > limit
+            else None
+        )
+        return LikedList(items=items[:limit], hint=hint, notice=notice)
 
     return mcp
 

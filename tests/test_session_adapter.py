@@ -21,22 +21,28 @@ INVALID_COOKIES = (
     "been rotated in the browser as a security measure."
 )
 
+HISTORY_PAGE = "https://www.youtube.com/feed/history"
+LIKED_PAGE = "https://www.youtube.com/playlist?list=LL"
+
 
 class FakeYtDlp:
-    """Stands in for yt_dlp.YoutubeDL: ':ythis' resolves to the feed page, whose entries
-    are replayed lazily. Optionally raises, or logs a warning while paging."""
+    """Stands in for yt_dlp.YoutubeDL: ':ythis' and ':ytfav' resolve to their feed pages,
+    whose entries (`entries` and `liked`) are replayed lazily. Optionally raises, or logs a
+    warning while paging."""
 
     def __init__(
         self,
         entries: Iterable[dict[str, Any]] = (),
         error: Exception | None = None,
         warning: str | None = None,
+        liked: Iterable[dict[str, Any]] = (),
     ):
-        self.entries = list(entries)
+        self.pages = {HISTORY_PAGE: list(entries), LIKED_PAGE: list(liked)}
         self.error = error
         self.warning = warning
         self.params: dict[str, Any] = {}
         self.urls: list[str] = []
+        self.ie_keys: list[str | None] = []
 
     def __call__(self, params: dict[str, Any]) -> "FakeYtDlp":
         self.params = params
@@ -51,16 +57,19 @@ class FakeYtDlp:
     def extract_info(self, url: str, download: bool, process: bool, ie_key: str | None = None):
         assert download is False and process is False
         self.urls.append(url)
+        self.ie_keys.append(ie_key)
         if self.error:
             raise self.error
         if url == ":ythis":
-            return {"_type": "url", "url": "https://www.youtube.com/feed/history"}
-        return {"_type": "playlist", "id": "history", "entries": self._pages()}
+            return {"_type": "url", "url": HISTORY_PAGE}
+        if url == ":ytfav":
+            return {"_type": "url", "url": LIKED_PAGE, "ie_key": "YoutubeTab"}
+        return {"_type": "playlist", "id": url, "entries": self._pages(self.pages[url])}
 
-    def _pages(self) -> Iterator[dict[str, Any]]:
+    def _pages(self, entries: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:
         if self.warning:
             self.params["logger"].warning(self.warning)
-        yield from self.entries
+        yield from entries
 
 
 def cookie_load_failure() -> DownloadError:
@@ -93,10 +102,16 @@ async def test_imports_recorded_history_feed(make_server: MakeServer):
         short = await c.call_tool("search_history", {"query": "shortest"})
         music = await c.call_tool("search_history", {"query": "bohemian"})
 
-    assert ytdlp.urls == [":ythis", "https://www.youtube.com/feed/history"]
+    assert ytdlp.urls == [":ythis", HISTORY_PAGE, ":ytfav", LIKED_PAGE]
     assert ytdlp.params["cookiesfrombrowser"] == ("firefox",)
     assert ytdlp.params["quiet"] is True
-    assert result.structured_content == {"watch_history_added": 3, "watch_history_total": 3}
+    assert result.structured_content == {
+        "watch_history_added": 3,
+        "watch_history_total": 3,
+        "liked_added": 0,
+        "liked_removed": 0,
+        "liked_total": 0,
+    }
     assert rust.structured_content is not None
     assert rust.structured_content["items"] == [
         {
@@ -113,6 +128,40 @@ async def test_imports_recorded_history_feed(make_server: MakeServer):
     assert item["channel"] == ""
     assert music.structured_content is not None
     assert music.structured_content["items"] == []
+
+
+async def test_imports_recorded_liked_videos_feed(make_server: MakeServer):
+    ytdlp = FakeYtDlp(liked=recorded("liked_entries.json"))
+
+    async with Client(make_server(session_=FirefoxSession(ydl_class=ytdlp))) as c:
+        result = await c.call_tool("refresh", {})
+        liked = await c.call_tool("get_liked", {})
+
+    assert ytdlp.urls[2:] == [":ytfav", LIKED_PAGE]
+    assert ytdlp.ie_keys[3] == "YoutubeTab"
+    assert result.structured_content is not None
+    assert result.structured_content["liked_added"] == 3
+    assert liked.structured_content is not None
+    assert liked.structured_content["items"] == [
+        {
+            "id": "rQ55cwW6Kds",
+            "title": "Rust for Rustaceans: interior mutability",
+            "channel": "Jon Gjengset",
+            "url": "https://www.youtube.com/watch?v=rQ55cwW6Kds",
+        },
+        {
+            "id": "Ks-_Mh1QhMc",
+            "title": "Your body language may shape who you are",
+            "channel": "TED",
+            "url": "https://www.youtube.com/watch?v=Ks-_Mh1QhMc",
+        },
+        {
+            "id": "tPEE9ZwTmy0",
+            "title": "Shortest video on YouTube",
+            "channel": "",
+            "url": "https://www.youtube.com/shorts/tPEE9ZwTmy0",
+        },
+    ]
 
 
 async def test_reads_cookies_from_the_configured_profile(make_server: MakeServer):
@@ -137,6 +186,24 @@ async def test_session_errors_become_open_firefox_hint(make_server: MakeServer, 
     session = FirefoxSession(ydl_class=FakeYtDlp(error=error))
 
     async with Client(make_server(session_=session)) as c:
+        with pytest.raises(ToolError, match="open Firefox and visit YouTube"):
+            await c.call_tool("refresh", {})
+
+
+async def test_liked_feed_login_required_becomes_open_firefox_hint(make_server: MakeServer):
+    error = DownloadError(
+        "ERROR: [youtube:favorites] :ytfav: Login details are needed to download this "
+        "content. Use --cookies-from-browser or --cookies for the authentication."
+    )
+
+    class LikedFails(FakeYtDlp):
+        def extract_info(self, url: str, download: bool, process: bool, ie_key=None):
+            if url == ":ytfav":
+                raise error
+            return super().extract_info(url, download, process, ie_key)
+
+    ytdlp = LikedFails(recorded("history_entries.json"))
+    async with Client(make_server(session_=FirefoxSession(ydl_class=ytdlp))) as c:
         with pytest.raises(ToolError, match="open Firefox and visit YouTube"):
             await c.call_tool("refresh", {})
 
