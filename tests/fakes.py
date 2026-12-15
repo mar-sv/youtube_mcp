@@ -1,6 +1,6 @@
 """Fakes for the external adapters, used by tests through the MCP interface."""
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Generator, Iterable, Iterator
 from datetime import UTC, datetime, timedelta
 
 from youtube_mcp.data_api import DataApiError, VideoDetails
@@ -38,11 +38,12 @@ class FakeDataApi:
 
 class FakeSession:
     """In-memory YouTube session. `history` is the Watch history feed and `liked` the
-    Liked videos feed, both newest first."""
+    Liked videos feed, both newest first; `home` is the home feed, top first."""
 
     def __init__(self, history: Iterable[HistoryEntry] = (), liked: Iterable[HistoryEntry] = ()):
         self.history = list(history)
         self.liked = list(liked)
+        self.home: list[HistoryEntry] = []
         self.expired = False
         self.history_reads = 0
         self.liked_reads = 0
@@ -69,6 +70,11 @@ class FakeSession:
         if self.expired:
             raise SessionExpired()
         yield from self.liked
+
+    def home_feed(self) -> Generator[HistoryEntry]:
+        if self.expired:
+            raise SessionExpired()
+        yield from self.home
 
 
 class FakeClock:

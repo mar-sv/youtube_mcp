@@ -1,0 +1,42 @@
+[
+  {
+    "_type": "url",
+    "ie_key": "Youtube",
+    "id": "rQ55cwW6Kds",
+    "url": "https://www.youtube.com/watch?v=rQ55cwW6Kds",
+    "title": "Rust for Rustaceans: interior mutability",
+    "thumbnails": [{"url": "https://i.ytimg.com/vi/rQ55cwW6Kds/hqdefault.jpg", "height": 202, "width": 360}],
+    "duration": 5410,
+    "channel_id": "UC_iD0xppBwwsrM9DegC5cQQ",
+    "channel": "Jon Gjengset",
+    "uploader": "Jon Gjengset",
+    "view_count": 41000,
+    "live_status": null
+  },
+  {
+    "_type": "url",
+    "ie_key": "Youtube",
+    "id": "tPEE9ZwTmy0",
+    "url": "https://www.youtube.com/shorts/tPEE9ZwTmy0",
+    "title": "Shortest video on YouTube",
+    "view_count": 12000000,
+    "thumbnails": []
+  },
+  {
+    "_type": "url",
+    "ie_key": "YoutubeTab",
+    "id": "PLqbS7AVVErFiWDOAVrPt7aYmnuuOLYvOa",
+    "url": "https://www.youtube.com/playlist?list=PLqbS7AVVErFiWDOAVrPt7aYmnuuOLYvOa",
+    "title": "Crust of Rust"
+  },
+  {
+    "_type": "url",
+    "ie_key": "Youtube",
+    "id": "Ks-_Mh1QhMc",
+    "url": "https://www.youtube.com/watch?v=Ks-_Mh1QhMc",
+    "title": "Your body language may shape who you are",
+    "duration": 1262,
+    "channel": "TED",
+    "uploader": "TED"
+  }
+]

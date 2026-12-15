@@ -2,7 +2,7 @@
 
 import logging
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Iterator
 from typing import TYPE_CHECKING, Any, Protocol
 
 from pydantic import BaseModel
@@ -68,6 +68,13 @@ class YouTubeSession(Protocol):
         """
         ...
 
+    def home_feed(self) -> Generator[HistoryEntry]:
+        """The user's YouTube home feed, top first, fetched lazily page by page.
+
+        Raises SessionUnavailable when the session can't be used.
+        """
+        ...
+
 
 _ID = re.compile(r"[A-Za-z0-9_-]{11}")
 _AUTH_ERROR = re.compile(r"log ?in|sign in|cookies|authenticat", re.IGNORECASE)
@@ -91,10 +98,18 @@ class FirefoxSession:
     def liked_videos(self) -> Iterator[HistoryEntry]:
         return self._entries(":ytfav")
 
-    def _entries(self, feed: str) -> Iterator[HistoryEntry]:
-        """Video entries of a feed keyword, with yt-dlp errors mapped to SessionUnavailable."""
+    def home_feed(self) -> Generator[HistoryEntry]:
+        # yt-dlp serves ':ytrec' without a login, as a generic logged-out feed.
+        return self._entries(":ytrec", check_login=True)
+
+    def _entries(self, feed: str, *, check_login: bool = False) -> Generator[HistoryEntry]:
+        """Video entries of a feed keyword, with yt-dlp errors mapped to SessionUnavailable.
+
+        `check_login` raises SessionExpired up front when the cookies hold no YouTube login,
+        for feeds that yt-dlp would otherwise fetch logged out.
+        """
         try:
-            for raw in self._feed(feed):
+            for raw in self._feed(feed, check_login):
                 if entry := _history_entry(raw):
                     yield entry
         except YoutubeDLError as e:
@@ -104,7 +119,7 @@ class FirefoxSession:
                 raise SessionExpired() from e
             raise
 
-    def _feed(self, feed: str) -> Iterator[dict[str, Any]]:
+    def _feed(self, feed: str, check_login: bool) -> Iterator[dict[str, Any]]:
         """The flat entries of a yt-dlp feed keyword such as ':ythis', fetched lazily."""
         logger = _YtDlpLogger()
         params: _Params = {
@@ -115,6 +130,9 @@ class FirefoxSession:
             "cookiesfrombrowser": ("firefox", self._profile) if self._profile else ("firefox",),
         }
         with self._ydl_class(params) as ydl:
+            # yt-dlp's login test: LOGIN_INFO and a SAPISID cookie for youtube.com.
+            if check_login and not ydl.get_info_extractor("YoutubeTab").is_authenticated:
+                raise SessionExpired()
             info: dict[str, Any] = dict(ydl.extract_info(feed, download=False, process=False))
             # Feed keywords resolve to a url result for the feed page; follow it without
             # processing, so the entries stay a lazy page-by-page generator.

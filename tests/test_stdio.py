@@ -78,6 +78,7 @@ def test_stdout_is_pure_json_rpc_and_lists_tools(tmp_path: Path):
     assert all(r.get("jsonrpc") == "2.0" for r in responses)
     tools = next(r for r in responses if r.get("id") == 2)["result"]["tools"]
     assert {t["name"] for t in tools} == {
+        "get_home_feed",
         "get_liked",
         "get_taste_profile",
         "get_video",
