@@ -1382,6 +1382,8 @@ source = { editable = "." }
 dependencies = [
     { name = "fastmcp" },
     { name = "httpx" },
+    { name = "mcp" },
+    { name = "pydantic" },
     { name = "yt-dlp" },
 ]
 
@@ -1397,6 +1399,8 @@ dev = [
 requires-dist = [
     { name = "fastmcp", specifier = "==4.2.9" },
     { name = "httpx", specifier = ">=0.29.0" },
+    { name = "mcp", specifier = ">=2.3.0" },
+    { name = "pydantic", specifier = ">=2.14.4" },
     { name = "yt-dlp", specifier = ">=2026.1.1" },
 ]
 

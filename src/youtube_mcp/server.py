@@ -11,7 +11,7 @@ from fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
 
-from youtube_mcp.data_api import DataApi, DataApiError, VideoDetails
+from youtube_mcp.data_api import SEARCH_MAX_RESULTS, DataApi, DataApiError, VideoDetails
 from youtube_mcp.session import HistoryEntry, SessionExpired, SessionUnavailable, YouTubeSession
 from youtube_mcp.store import Store
 from youtube_mcp.video_ids import parse_video_id
@@ -33,20 +33,28 @@ lose those for good. A run of stored entries is a safe sign that the rest is alr
 """
 WATCH_HISTORY_SOURCE = "watch_history"
 LIKED_SOURCE = "liked_videos"
+SHORT_MAX_SECONDS = 60
+"""A video this long or shorter is a Short."""
 
 
-class Video(BaseModel):
+class VideoItem(BaseModel):
+    """A concise video in a result list."""
+
     id: str
     title: str
     channel: str
-    tags: list[str]
-    description: str
-    duration_seconds: int
+    duration_seconds: int | None = Field(description="None when unknown, e.g. live streams.")
     url: str
 
-    @classmethod
-    def of(cls, d: VideoDetails) -> "Video":
-        return cls(**d.model_dump(), url=d.url)
+
+class VideoList(BaseModel):
+    items: list[VideoItem]
+    hint: str | None = Field(
+        None, description="Set when results were cut to the limit or filtered out."
+    )
+    notice: str | None = Field(
+        None, description="Set when the Watch history could not be refreshed; data may be stale."
+    )
 
 
 class HistoryItem(BaseModel):
@@ -55,7 +63,10 @@ class HistoryItem(BaseModel):
     channel: str
     url: str
     watched_at: datetime = Field(
-        description="When a refresh first saw the entry (the import time for the first import)."
+        description=(
+            "Approximate time of the latest watch: when a refresh found it newly watched or "
+            "rewatched. Entries from the first import carry the import time."
+        )
     )
 
 
@@ -217,7 +228,7 @@ def create_server(
                 max_length=500,
             ),
         ],
-    ) -> Video:
+    ) -> VideoDetails:
         """Get a YouTube video's title, channel, tags, description, duration and URL.
 
         Use it to judge what a video is about, e.g. before suggesting similar ones.
@@ -231,7 +242,86 @@ def create_server(
         details = get_details([video_id]).get(video_id)
         if details is None:
             raise ToolError(f"No video found with ID {video_id!r}.")
-        return Video.of(details)
+        return details
+
+    def video_list(
+        ids: list[str], *, include_seen: bool, include_shorts: bool, limit: int
+    ) -> VideoList:
+        """The shared result pipeline for search, home feed and Up next.
+
+        Takes candidate IDs, best first. Leaves out Seen videos unless `include_seen`,
+        then enriches the rest with details (cache first, one Data API batch for the rest)
+        and leaves out Shorts unless `include_shorts`.
+        """
+        ids = list(dict.fromkeys(ids))
+        notice = None
+        left_out: list[str] = []
+        if not include_seen:
+            notice = refresh_if_stale()
+            seen = store.watched_ids(ids)
+            ids = [i for i in ids if i not in seen]
+            if seen:
+                left_out.append(f"{len(seen)} Seen videos (pass include_seen=true to include)")
+        details = get_details(ids) if ids else {}
+        found = [d for d in (details.get(i) for i in ids) if d is not None]
+        if not include_shorts:
+            shorts = [d for d in found if _is_short(d)]
+            found = [d for d in found if not _is_short(d)]
+            if shorts:
+                left_out.append(f"{len(shorts)} Shorts (pass include_shorts=true to include)")
+        items = [
+            VideoItem(
+                id=d.id,
+                title=d.title,
+                channel=d.channel,
+                duration_seconds=d.duration_seconds,
+                url=d.url,
+            )
+            for d in found
+        ]
+        hints = []
+        if len(items) > limit:
+            hints.append(f"Showing the first {limit} results; more exist. Raise limit for more.")
+        if left_out:
+            hints.append(f"Left out {' and '.join(left_out)}.")
+        return VideoList(items=items[:limit], hint=" ".join(hints) or None, notice=notice)
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Search YouTube",
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=True,
+        )
+    )
+    def search_youtube(
+        query: Annotated[
+            str,
+            Field(
+                description="What to search YouTube for, e.g. 'rust async tutorial'.",
+                min_length=1,
+                max_length=200,
+            ),
+        ],
+        include_seen: Annotated[
+            bool, Field(description="Also return Seen videos (in the Watch history).")
+        ] = False,
+        include_shorts: Annotated[bool, Field(description="Also return Shorts.")] = False,
+        limit: Annotated[int, Field(description="Most results to return.", ge=1, le=50)] = 10,
+    ) -> VideoList:
+        """Search YouTube for videos; returns ID, title, channel, duration and URL of each.
+
+        Seen videos and Shorts are left out unless asked for. Each call costs 100 of the
+        daily 10,000 Data API quota units, so prefer one well-chosen query over many.
+        """
+        try:
+            found = data_api.search(query, SEARCH_MAX_RESULTS)
+        except DataApiError as e:
+            raise ToolError(str(e)) from e
+        return video_list(
+            found, include_seen=include_seen, include_shorts=include_shorts, limit=limit
+        )
 
     @mcp.tool(
         annotations=ToolAnnotations(
@@ -310,9 +400,10 @@ def create_server(
         """List the videos the user gave a thumbs-up on YouTube, most recently liked first.
 
         A strong Taste signal: use it to learn what the user explicitly enjoyed.
+        Shorts are left out.
         """
         notice = refresh_if_stale()
-        found = store.liked(limit + 1)
+        found = store.liked(limit + 1, short_max_seconds=SHORT_MAX_SECONDS)
         items = [LikedItem(id=v.id, title=v.title, channel=v.channel, url=v.url) for v in found]
         hint = (
             f"Showing the {limit} most recently liked videos; more exist. Raise limit to see more."
@@ -322,6 +413,12 @@ def create_server(
         return LikedList(items=items[:limit], hint=hint, notice=notice)
 
     return mcp
+
+
+def _is_short(video: VideoDetails) -> bool:
+    """Whether a video is a Short by its duration. Unknown (None or legacy 0) is not."""
+    d = video.duration_seconds
+    return d is not None and 0 < d <= SHORT_MAX_SECONDS
 
 
 def _watched_since_last_refresh(

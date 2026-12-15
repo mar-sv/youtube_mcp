@@ -98,3 +98,81 @@ def test_batches_video_ids_fifty_per_request():
     api.get_videos([f"id{n:09d}" for n in range(120)])
 
     assert [len(r.url.params["id"].split(",")) for r in seen] == [50, 50, 20]
+
+
+@pytest.mark.parametrize("video_id", ["liveStream1", "oddDuration"])
+async def test_live_or_unparseable_duration_is_unknown_not_zero(
+    make_server: Callable[..., FastMCP], video_id: str
+):
+    api = HttpDataApi("k3y", transport=replay(200, "videos_list.json", []))
+
+    result = await get_video(make_server(api), video_id)
+
+    assert result.structured_content is not None
+    assert result.structured_content["duration_seconds"] is None
+
+
+def route(seen: list[httpx.Request]) -> httpx.MockTransport:
+    """Replays search_list.json for /search and videos_list.json for /videos."""
+    bodies = {
+        path: json.loads((RECORDED / name).read_text(encoding="utf-8"))
+        for path, name in [("search", "search_list.json"), ("videos", "videos_list.json")]
+    }
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json=bodies[request.url.path.rsplit("/", 1)[-1]])
+
+    return httpx.MockTransport(handle)
+
+
+async def test_search_parses_recorded_results_and_enriches_them(
+    make_server: Callable[..., FastMCP],
+):
+    seen: list[httpx.Request] = []
+    api = HttpDataApi("k3y", transport=route(seen))
+
+    async with Client(make_server(api)) as c:
+        result = await c.call_tool(
+            "search_youtube", {"query": "first video", "include_shorts": True}
+        )
+
+    assert result.structured_content is not None
+    assert [i["id"] for i in result.structured_content["items"]] == [
+        "jNQXAC9IVRw",
+        "dQw4w9WgXcQ",
+    ]
+    search, videos = seen
+    assert search.url.path == "/youtube/v3/search"
+    assert search.url.params["q"] == "first video"
+    assert search.url.params["type"] == "video"
+    assert search.url.params["maxResults"] == "50"
+    assert search.url.params["key"] == "k3y"
+    assert videos.url.params["id"] == "jNQXAC9IVRw,dQw4w9WgXcQ"
+
+
+@pytest.mark.parametrize(
+    ("status", "recording", "hint"),
+    [
+        (400, "error_key_invalid.json", "rejected YOUTUBE_API_KEY"),
+        (403, "error_quota.json", "daily quota is used up"),
+    ],
+)
+async def test_search_maps_api_errors_to_fixable_tool_errors(
+    make_server: Callable[..., FastMCP], status: int, recording: str, hint: str
+):
+    api = HttpDataApi("k3y", transport=replay(status, recording, []))
+
+    async with Client(make_server(api)) as c:
+        with pytest.raises(ToolError, match=hint):
+            await c.call_tool("search_youtube", {"query": "rust"})
+
+
+async def test_search_without_key_is_a_fixable_tool_error(make_server: Callable[..., FastMCP]):
+    seen: list[httpx.Request] = []
+    api = HttpDataApi(None, transport=route(seen))
+
+    async with Client(make_server(api)) as c:
+        with pytest.raises(ToolError, match="YOUTUBE_API_KEY is not set"):
+            await c.call_tool("search_youtube", {"query": "rust"})
+    assert seen == []
