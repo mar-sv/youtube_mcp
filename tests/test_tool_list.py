@@ -24,3 +24,32 @@ async def test_get_video_is_listed_read_only_with_described_parameter(client: Cl
         "duration_seconds",
         "url",
     }
+
+
+async def test_refresh_is_annotated_not_read_only_not_destructive_idempotent(client: Client):
+    tools = {t.name: t for t in await client.list_tools()}
+    tool = tools["refresh"]
+
+    assert tool.description
+    assert tool.annotations is not None
+    assert tool.annotations.read_only_hint is False
+    assert tool.annotations.destructive_hint is False
+    assert tool.annotations.idempotent_hint is True
+    assert tool.input_schema.get("properties", {}) == {}
+
+
+async def test_search_history_is_read_only_closed_world_with_bounded_limit(client: Client):
+    tools = {t.name: t for t in await client.list_tools()}
+    tool = tools["search_history"]
+
+    assert tool.description
+    assert tool.annotations is not None
+    assert tool.annotations.read_only_hint is True
+    assert tool.annotations.open_world_hint is False
+    props = tool.input_schema["properties"]
+    assert props["query"]["description"]
+    assert props["limit"]["default"] == 10
+    assert props["limit"]["maximum"] == 50
+    assert tool.input_schema["required"] == ["query"]
+    assert tool.output_schema is not None
+    assert set(tool.output_schema["properties"]) == {"items", "hint", "notice"}

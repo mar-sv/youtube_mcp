@@ -1,13 +1,16 @@
 from collections.abc import Callable
-from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from fastmcp import Client, FastMCP
 
-from tests.fakes import RICK, FakeDataApi, FakeSession
-from youtube_mcp.server import create_server
+from tests.fakes import RICK, FakeClock, FakeDataApi, FakeSession
+from youtube_mcp.data_api import DataApi
+from youtube_mcp.server import Clock, create_server
+from youtube_mcp.session import YouTubeSession
 from youtube_mcp.store import Store
+
+MakeServer = Callable[..., FastMCP]
 
 
 @pytest.fixture
@@ -16,19 +19,33 @@ def data_api() -> FakeDataApi:
 
 
 @pytest.fixture
-def make_server(tmp_path: Path) -> Callable[..., FastMCP]:
-    def make(data_api: object) -> FastMCP:
+def session() -> FakeSession:
+    return FakeSession()
+
+
+@pytest.fixture
+def clock() -> FakeClock:
+    return FakeClock()
+
+
+@pytest.fixture
+def make_server(tmp_path: Path, session: FakeSession, clock: FakeClock) -> MakeServer:
+    def make(
+        data_api: DataApi | None = None,
+        session_: YouTubeSession = session,
+        clock_: Clock = clock,
+    ) -> FastMCP:
         return create_server(
             store=Store(tmp_path / "youtube_mcp.db"),
-            session=FakeSession(),
-            data_api=data_api,  # type: ignore[arg-type]
-            clock=lambda: datetime(2026, 1, 1, tzinfo=UTC),
+            session=session_,
+            data_api=data_api or FakeDataApi(),
+            clock=clock_,
         )
 
     return make
 
 
 @pytest.fixture
-async def client(make_server: Callable[..., FastMCP], data_api: FakeDataApi):
+async def client(make_server: MakeServer, data_api: FakeDataApi):
     async with Client(make_server(data_api)) as c:
         yield c
