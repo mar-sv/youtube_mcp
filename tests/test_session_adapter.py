@@ -142,6 +142,7 @@ async def test_imports_recorded_liked_videos_feed(make_server: MakeServer):
     assert result.structured_content is not None
     assert result.structured_content["liked_added"] == 3
     assert liked.structured_content is not None
+    # The third recorded like is a Short (/shorts/ URL): stored, but left out of get_liked.
     assert liked.structured_content["items"] == [
         {
             "id": "rQ55cwW6Kds",
@@ -154,12 +155,6 @@ async def test_imports_recorded_liked_videos_feed(make_server: MakeServer):
             "title": "Your body language may shape who you are",
             "channel": "TED",
             "url": "https://www.youtube.com/watch?v=Ks-_Mh1QhMc",
-        },
-        {
-            "id": "tPEE9ZwTmy0",
-            "title": "Shortest video on YouTube",
-            "channel": "",
-            "url": "https://www.youtube.com/shorts/tPEE9ZwTmy0",
         },
     ]
 

@@ -10,10 +10,24 @@ from youtube_mcp.session import HistoryEntry, SessionExpired
 class FakeDataApi:
     """In-memory Data API adapter that records every call."""
 
-    def __init__(self, videos: Iterable[VideoDetails] = (), error: DataApiError | None = None):
+    def __init__(
+        self,
+        videos: Iterable[VideoDetails] = (),
+        error: DataApiError | None = None,
+        results: dict[str, list[str]] | None = None,
+    ):
         self.videos = {v.id: v for v in videos}
         self.error = error
+        self.results = results or {}
+        """Search results: query -> video IDs, best first."""
         self.calls: list[list[str]] = []
+        self.searches: list[tuple[str, int]] = []
+
+    def search(self, query: str, max_results: int) -> list[str]:
+        self.searches.append((query, max_results))
+        if self.error:
+            raise self.error
+        return self.results.get(query, [])[:max_results]
 
     def get_videos(self, ids: list[str]) -> list[VideoDetails]:
         self.calls.append(list(ids))
@@ -78,6 +92,19 @@ def entry(
         url=f"https://www.youtube.com/watch?v={id}",
         duration_seconds=600,
         music_play=music_play,
+    )
+
+
+def video(
+    id: str, title: str = "", channel: str = "Some Channel", duration: int | None = 600
+) -> VideoDetails:
+    return VideoDetails(
+        id=id,
+        title=title or f"Video {id}",
+        channel=channel,
+        tags=[],
+        description="",
+        duration_seconds=duration,
     )
 
 
