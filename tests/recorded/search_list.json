@@ -1,0 +1,19 @@
+{
+  "kind": "youtube#searchListResponse",
+  "etag": "s",
+  "nextPageToken": "CAIQAA",
+  "regionCode": "SE",
+  "pageInfo": {"totalResults": 1000000, "resultsPerPage": 2},
+  "items": [
+    {
+      "kind": "youtube#searchResult",
+      "etag": "a",
+      "id": {"kind": "youtube#video", "videoId": "jNQXAC9IVRw"}
+    },
+    {
+      "kind": "youtube#searchResult",
+      "etag": "b",
+      "id": {"kind": "youtube#video", "videoId": "dQw4w9WgXcQ"}
+    }
+  ]
+}

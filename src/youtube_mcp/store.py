@@ -127,6 +127,18 @@ class Store:
             (after,) = self._db.execute("SELECT count(*) FROM watch_history").fetchone()
         return after - before
 
+    def watched_ids(self, ids: Iterable[str]) -> set[str]:
+        """Those of `ids` that are in the Watch history (Seen videos)."""
+        ids = list(ids)
+        if not ids:
+            return set()
+        marks = ",".join("?" * len(ids))
+        with self._lock:
+            rows = self._db.execute(
+                f"SELECT id FROM watch_history WHERE id IN ({marks})", ids
+            ).fetchall()
+        return {i for (i,) in rows}
+
     def count_watched(self) -> int:
         with self._lock:
             (n,) = self._db.execute("SELECT count(*) FROM watch_history").fetchone()

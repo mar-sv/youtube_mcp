@@ -27,4 +27,13 @@ def test_fetches_details_for_a_known_video(api: HttpDataApi):
     assert video.id == "jNQXAC9IVRw"
     assert video.title
     assert video.channel
+    assert video.duration_seconds is not None
     assert 0 < video.duration_seconds < 60
+
+
+def test_search_finds_videos(api: HttpDataApi):
+    ids = api.search("me at the zoo", 5)
+
+    assert 0 < len(ids) <= 5
+    assert all(len(i) == 11 for i in ids)
+    assert api.get_videos(ids[:1])

@@ -1,10 +1,10 @@
-"""YouTube Data API adapter: public video details (and, later, search)."""
+"""YouTube Data API adapter: public search and video details."""
 
 import re
 from typing import Any, Protocol
 
 import httpx
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, computed_field
 
 
 class VideoDetails(BaseModel):
@@ -15,9 +15,9 @@ class VideoDetails(BaseModel):
     channel: str
     tags: list[str]
     description: str
-    duration_seconds: int | None
-    """None when unknown, e.g. for live streams."""
+    duration_seconds: int | None = Field(description="None when unknown, e.g. live streams.")
 
+    @computed_field
     @property
     def url(self) -> str:
         return f"https://www.youtube.com/watch?v={self.id}"
@@ -59,9 +59,14 @@ class DataApi(Protocol):
         """Return details for the given video IDs; unknown IDs are left out."""
         ...
 
+    def search(self, query: str, max_results: int) -> list[str]:
+        """Return IDs of videos matching `query`, best first (at most `max_results`)."""
+        ...
+
 
 API_URL = "https://www.googleapis.com/youtube/v3"
 BATCH_SIZE = 50  # videos.list accepts at most 50 IDs; each call costs 1 quota unit
+SEARCH_MAX_RESULTS = 50  # search.list returns at most 50 per page; each call costs 100 units
 
 _QUOTA_REASONS = {"quotaExceeded", "dailyLimitExceeded"}
 _KEY_REASONS = {
@@ -105,6 +110,20 @@ class HttpDataApi:
             body = self._get("/videos", part="snippet,contentDetails", id=",".join(batch))
             videos.extend(_video(item) for item in body.get("items", []))
         return videos
+
+    def search(self, query: str, max_results: int) -> list[str]:
+        body = self._get(
+            "/search",
+            part="id",
+            type="video",
+            q=query,
+            maxResults=str(min(max_results, SEARCH_MAX_RESULTS)),
+        )
+        return [
+            item["id"]["videoId"]
+            for item in body.get("items", [])
+            if isinstance(item.get("id"), dict) and "videoId" in item["id"]
+        ]
 
     def _get(self, path: str, **params: str) -> dict[str, Any]:
         if not self._key:
