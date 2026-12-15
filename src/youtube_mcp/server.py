@@ -158,10 +158,12 @@ def create_server(
     def refresh_history() -> int:
         """Import Watch history entries watched since the last refresh; return how many are new.
 
-        The first refresh reads the whole feed; later ones stop after STOP_AFTER_STORED
-        consecutive stored entries. Rewatched videos move to the top. Raises
-        SessionUnavailable.
+        Until the one-time backfill has succeeded, reads the whole feed and rebuilds the
+        stored Watch history from it. After that, stops after STOP_AFTER_STORED consecutive
+        stored entries; rewatched videos move to the top. Raises SessionUnavailable, leaving
+        the stored data untouched.
         """
+        backfill = not store.watch_history_backfilled()
         feed: list[tuple[HistoryEntry, StoredWatch | None]] = []
         ids: set[str] = set()
         stored_run = 0
@@ -174,13 +176,16 @@ def create_server(
             stored = store.stored_watch(entry.id)
             feed.append((entry, stored))
             stored_run = stored_run + 1 if stored is not None else 0
-            if stored_run >= STOP_AFTER_STORED:
+            if not backfill and stored_run >= STOP_AFTER_STORED:
                 break
         if not read_any and store.count_watched():
             # The feed is never empty once something was watched: the session is logged out.
             raise SessionExpired()
         now = clock()
-        added = store.record_watched(_watched_since_last_refresh(feed), watched_at=now)
+        if backfill:
+            added = store.backfill_watched([e for e, _ in feed], watched_at=now)
+        else:
+            added = store.record_watched(_watched_since_last_refresh(feed), watched_at=now)
         store.set_last_refresh(WATCH_HISTORY_SOURCE, now)
         return added
 
@@ -682,5 +687,12 @@ def _watched_since_last_refresh(
 
 
 def _later_day(entry: HistoryEntry, stored: StoredWatch) -> bool:
+    """Whether the feed files a stored entry under a later Watch day than the stored one.
+
+    A stored entry with no Watch day counts as later when the feed gives one, so it takes
+    the day (once). Every legacy entry lacks one, so this would re-record up to
+    STOP_AFTER_STORED of them per refresh; the one-time backfill runs first and fills them
+    all, leaving only entries under an unparsed day header without a day.
+    """
     day, stored_day = entry.watch_day, stored.watched_on
     return day is not None and (stored_day is None or day > stored_day)
