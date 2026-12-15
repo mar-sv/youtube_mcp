@@ -61,8 +61,14 @@ CREATE TABLE IF NOT EXISTS refreshes (
     source TEXT PRIMARY KEY,
     refreshed_at TEXT NOT NULL
 );
+-- One-off facts about the Store, e.g. that the Watch history backfill is done.
+CREATE TABLE IF NOT EXISTS marks (
+    name TEXT PRIMARY KEY
+);
 """
 
+_BACKFILLED = "watch_history_backfilled"
+"""Mark: the Watch history was rebuilt from a whole read of the raw (FEhistory) source."""
 _WORD = re.compile(r"\w+")
 _WATCHED_KEYS = ("id", "title", "channel", "url", "duration_seconds", "watched_on", "short")
 """The watch_history columns a Watched is read from, in that order."""
@@ -192,6 +198,53 @@ class Store:
             (after,) = self._db.execute("SELECT count(*) FROM watch_history").fetchone()
         return after - before
 
+    def watch_history_backfilled(self) -> bool:
+        """Whether the Watch history was rebuilt from a whole read of the current source."""
+        with self._lock:
+            row = self._db.execute("SELECT 1 FROM marks WHERE name = ?", (_BACKFILLED,)).fetchone()
+        return row is not None
+
+    def backfill_watched(self, entries: Sequence[HistoryEntry], watched_at: datetime) -> int:
+        """Rebuild the Watch history from the whole feed (newest first, no duplicate IDs)
+        and mark it backfilled, in one transaction.
+
+        Feed entries take the feed's order, channel, duration, Watch day and Short flag.
+        Stored entries missing from the feed (deleted on YouTube) are kept below every feed
+        entry, in their existing relative order. Returns how many feed entries were new.
+        """
+        feed_ids = {e.id for e in entries}
+        new_rows = [
+            (
+                e.id,
+                e.title,
+                e.channel,
+                e.url,
+                e.duration_seconds,
+                e.watch_day.isoformat() if e.watch_day else None,
+                e.short,
+            )
+            for e in reversed(entries)
+        ]
+        with self._lock, self._db:
+            old = self._db.execute(
+                "SELECT id, title, channel, url, duration_seconds, watched_at, watched_on, short "
+                "FROM watch_history ORDER BY seq"
+            ).fetchall()
+            old_watched_at = {row[0]: row[5] for row in old}
+            kept = [row for row in old if row[0] not in feed_ids]
+            rows = kept + [
+                (*r[:5], old_watched_at.get(r[0], watched_at.isoformat()), *r[5:]) for r in new_rows
+            ]
+            self._db.execute("DELETE FROM watch_history")
+            self._db.executemany(
+                "INSERT INTO watch_history "
+                "(seq, id, title, channel, url, duration_seconds, watched_at, watched_on, short) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [(seq, *row) for seq, row in enumerate(rows, start=1)],
+            )
+            self._db.execute("INSERT OR IGNORE INTO marks (name) VALUES (?)", (_BACKFILLED,))
+        return len(feed_ids - old_watched_at.keys())
+
     def watched_ids(self, ids: Iterable[str]) -> set[str]:
         """Those of `ids` that are in the Watch history (Seen videos)."""
         ids = list(ids)
@@ -222,6 +275,17 @@ class Store:
                 "FROM watch_history_fts f JOIN watch_history h ON h.seq = f.rowid "
                 "WHERE watch_history_fts MATCH ? ORDER BY f.rank, h.seq DESC LIMIT ?",
                 (match, limit),
+            ).fetchall()
+        return [_watched(row) for row in rows]
+
+    def recent_watched(self, limit: int, offset: int, *, include_shorts: bool) -> list[Watched]:
+        """Up to `limit` Watch history entries, newest first, skipping the newest `offset`.
+        Shorts are left out (and not counted) unless `include_shorts`."""
+        where = "" if include_shorts else "WHERE NOT short "
+        with self._lock:
+            rows = self._db.execute(
+                f"SELECT {_columns()} FROM watch_history {where}ORDER BY seq DESC LIMIT ? OFFSET ?",
+                (limit, offset),
             ).fetchall()
         return [_watched(row) for row in rows]
 
