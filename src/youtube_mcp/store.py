@@ -42,6 +42,15 @@ CREATE TRIGGER IF NOT EXISTS watch_history_ad AFTER DELETE ON watch_history BEGI
     INSERT INTO watch_history_fts (watch_history_fts, rowid, title, channel)
     VALUES ('delete', old.seq, old.title, old.channel);
 END;
+-- position 0 is the most recently liked video, as in the Liked videos feed.
+CREATE TABLE IF NOT EXISTS liked_videos (
+    position INTEGER PRIMARY KEY,
+    id TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    channel TEXT NOT NULL,
+    url TEXT NOT NULL,
+    duration_seconds INTEGER
+);
 CREATE TABLE IF NOT EXISTS refreshes (
     source TEXT PRIMARY KEY,
     refreshed_at TEXT NOT NULL
@@ -60,6 +69,16 @@ class Watched(BaseModel):
     url: str
     duration_seconds: int | None
     watched_at: datetime
+
+
+class Liked(BaseModel):
+    """A stored Liked video."""
+
+    id: str
+    title: str
+    channel: str
+    url: str
+    duration_seconds: int | None
 
 
 def default_path() -> Path:
@@ -148,6 +167,39 @@ class Store:
             ).fetchall()
         keys = ("id", "title", "channel", "url", "duration_seconds", "watched_at")
         return [Watched.model_validate(dict(zip(keys, row, strict=True))) for row in rows]
+
+    def replace_liked(self, entries: Sequence[HistoryEntry]) -> tuple[int, int]:
+        """Make the stored Liked videos exactly `entries` (the whole feed, newest first,
+        no duplicate IDs). Returns how many were added and how many removed (unliked)."""
+        rows = [
+            (n, e.id, e.title, e.channel, e.url, e.duration_seconds) for n, e in enumerate(entries)
+        ]
+        with self._lock, self._db:
+            before = {id_ for (id_,) in self._db.execute("SELECT id FROM liked_videos")}
+            self._db.execute("DELETE FROM liked_videos")
+            self._db.executemany(
+                "INSERT INTO liked_videos (position, id, title, channel, url, duration_seconds) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                rows,
+            )
+        after = {e.id for e in entries}
+        return len(after - before), len(before - after)
+
+    def count_liked(self) -> int:
+        with self._lock:
+            (n,) = self._db.execute("SELECT count(*) FROM liked_videos").fetchone()
+        return n
+
+    def liked(self, limit: int) -> list[Liked]:
+        """Stored Liked videos, most recently liked first."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT id, title, channel, url, duration_seconds FROM liked_videos "
+                "ORDER BY position LIMIT ?",
+                (limit,),
+            ).fetchall()
+        keys = ("id", "title", "channel", "url", "duration_seconds")
+        return [Liked.model_validate(dict(zip(keys, row, strict=True))) for row in rows]
 
     def last_refresh(self, source: str) -> datetime | None:
         with self._lock:

@@ -53,3 +53,21 @@ async def test_search_history_is_read_only_closed_world_with_bounded_limit(clien
     assert tool.input_schema["required"] == ["query"]
     assert tool.output_schema is not None
     assert set(tool.output_schema["properties"]) == {"items", "hint", "notice"}
+
+
+async def test_get_liked_is_read_only_closed_world_with_bounded_limit(client: Client):
+    tools = {t.name: t for t in await client.list_tools()}
+    tool = tools["get_liked"]
+
+    assert tool.description
+    assert tool.annotations is not None
+    assert tool.annotations.read_only_hint is True
+    assert tool.annotations.destructive_hint is False
+    assert tool.annotations.open_world_hint is False
+    props = tool.input_schema["properties"]
+    assert set(props) == {"limit"}
+    assert props["limit"]["default"] == 10
+    assert props["limit"]["maximum"] == 50
+    assert tool.input_schema.get("required", []) == []
+    assert tool.output_schema is not None
+    assert set(tool.output_schema["properties"]) == {"items", "hint", "notice"}
