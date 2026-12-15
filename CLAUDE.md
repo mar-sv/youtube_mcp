@@ -15,3 +15,10 @@ Default vocabulary: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-
 ### Domain docs
 
 Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+
+## Commands
+
+- Tests: `uv run pytest` (offline; live tests excluded). Live smoke: `uv run pytest -m live`.
+- Lint/format: `uv run ruff check .` and `uv run ruff format --check .`
+- Typecheck: `uv run pyright`
+- Run server: `uv run youtube-mcp` (stdio). Never print to stdout in server code.

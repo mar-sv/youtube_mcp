@@ -1,0 +1,41 @@
+{
+  "kind": "youtube#videoListResponse",
+  "etag": "x",
+  "items": [
+    {
+      "kind": "youtube#video",
+      "etag": "y",
+      "id": "dQw4w9WgXcQ",
+      "snippet": {
+        "publishedAt": "2009-10-25T06:57:33Z",
+        "channelId": "UCuAXFkgsw1L7xaCfnd5JJOw",
+        "title": "Rick Astley - Never Gonna Give You Up (Official Video) (4K Remaster)",
+        "description": "The official video for \u201cNever Gonna Give You Up\u201d by Rick Astley.",
+        "channelTitle": "Rick Astley",
+        "tags": ["rick astley", "Never Gonna Give You Up", "rickroll"],
+        "categoryId": "10",
+        "liveBroadcastContent": "none"
+      },
+      "contentDetails": {
+        "duration": "PT3M34S",
+        "dimension": "2d",
+        "definition": "hd",
+        "caption": "true",
+        "licensedContent": true,
+        "projection": "rectangular"
+      }
+    },
+    {
+      "kind": "youtube#video",
+      "etag": "z",
+      "id": "jNQXAC9IVRw",
+      "snippet": {
+        "title": "Me at the zoo",
+        "description": "",
+        "channelTitle": "jawed"
+      },
+      "contentDetails": {"duration": "PT19S"}
+    }
+  ],
+  "pageInfo": {"totalResults": 2, "resultsPerPage": 2}
+}
