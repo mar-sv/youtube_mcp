@@ -1,0 +1,58 @@
+[
+  {
+    "_type": "url",
+    "ie_key": "Youtube",
+    "id": "8KkKuTCFvzI",
+    "url": "https://www.youtube.com/watch?v=8KkKuTCFvzI",
+    "title": "Crust of Rust: async/await",
+    "thumbnails": [{"url": "https://i.ytimg.com/vi/8KkKuTCFvzI/hqdefault.jpg", "height": 202, "width": 360}],
+    "duration": 12873,
+    "view_count": 98000,
+    "timestamp": null,
+    "live_status": null,
+    "availability": null,
+    "channel_url": "https://www.youtube.com/channel/UC_iD0xppBwwsrM9DegC5cQQ",
+    "uploader_url": "https://www.youtube.com/@jonhoo",
+    "channel": "Jon Gjengset",
+    "channel_id": "UC_iD0xppBwwsrM9DegC5cQQ",
+    "uploader": "Jon Gjengset",
+    "uploader_id": "@jonhoo"
+  },
+  {
+    "_type": "url",
+    "ie_key": "Youtube",
+    "id": "fJ9rUzIMcZQ",
+    "url": "https://www.youtube.com/watch?v=fJ9rUzIMcZQ",
+    "title": "Bohemian Rhapsody",
+    "duration": 355,
+    "channel": "Queen - Topic",
+    "channel_id": "UCiMhD4jzUqG-IgPzUmmytRQ",
+    "uploader": "Queen - Topic"
+  },
+  {
+    "_type": "url",
+    "ie_key": "Youtube",
+    "id": "tPEE9ZwTmy0",
+    "url": "https://www.youtube.com/shorts/tPEE9ZwTmy0",
+    "title": "Shortest video on YouTube",
+    "view_count": 12000000,
+    "thumbnails": []
+  },
+  {
+    "_type": "url",
+    "ie_key": "Youtube",
+    "id": "jNQXAC9IVRw",
+    "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+    "title": "Me at the zoo",
+    "duration": null,
+    "channel": "jawed",
+    "uploader": "jawed"
+  },
+  {
+    "_type": "url",
+    "ie_key": "YoutubeTab",
+    "id": "PLbadplaylist000000000000000000000",
+    "url": "https://www.youtube.com/playlist?list=PLbadplaylist000000000000000000000",
+    "title": "Not a video"
+  }
+]

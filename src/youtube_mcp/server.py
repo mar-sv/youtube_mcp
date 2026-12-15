@@ -1,0 +1,618 @@
+"""Server factory: builds the FastMCP server from its dependencies."""
+
+import logging
+import threading
+from collections.abc import Callable
+from contextlib import closing
+from datetime import datetime, timedelta
+from itertools import islice
+from typing import Annotated
+
+from fastmcp import FastMCP
+from fastmcp.exceptions import ToolError
+from mcp.types import ToolAnnotations
+from pydantic import BaseModel, Field
+
+from youtube_mcp.data_api import SEARCH_MAX_RESULTS, DataApi, DataApiError, VideoDetails
+from youtube_mcp.session import HistoryEntry, SessionExpired, SessionUnavailable, YouTubeSession
+from youtube_mcp.shorts import is_short
+from youtube_mcp.store import Store
+from youtube_mcp.taste import TasteProfile, taste_profile
+from youtube_mcp.video_ids import parse_video_id
+
+Clock = Callable[[], datetime]
+
+log = logging.getLogger(__name__)
+
+STALE_AFTER = timedelta(hours=1)
+"""Taste-signal tools refresh first when the last refresh is older than this."""
+RETRY_AFTER = timedelta(minutes=5)
+"""After a failed automatic refresh, Taste-signal tools wait this long before retrying."""
+STOP_AFTER_STORED = 20
+"""A refresh stops after this many consecutive already-stored entries (about one feed page).
+
+Spec story 20 says "stop at the first video already stored", but a rewatch puts a stored
+video on top of the feed, above videos watched since the last refresh; stopping there would
+lose those for good. A run of stored entries is a safe sign that the rest is already stored.
+"""
+WATCH_HISTORY_SOURCE = "watch_history"
+LIKED_SOURCE = "liked_videos"
+HOME_FEED_ENTRIES = 50
+"""get_home_feed reads this many home feed entries: one Data API details batch."""
+
+
+class VideoItem(BaseModel):
+    """A concise video in a result list."""
+
+    id: str
+    title: str
+    channel: str
+    duration_seconds: int | None = Field(description="None when unknown, e.g. live streams.")
+    url: str
+
+
+class VideoList(BaseModel):
+    items: list[VideoItem]
+    hint: str | None = Field(
+        None, description="Set when results were cut to the limit or filtered out."
+    )
+    notice: str | None = Field(
+        None,
+        description=(
+            "Set when the Taste signals (Watch history and Liked videos) could not be refreshed; "
+            "data may be stale."
+        ),
+    )
+
+
+class UpNextList(VideoList):
+    fallback: str | None = Field(
+        None,
+        description=(
+            "Set when YouTube's Up next could not be read; the items then come from a YouTube "
+            "search for the video's title and channel instead."
+        ),
+    )
+
+
+class HistoryItem(BaseModel):
+    id: str
+    title: str
+    channel: str
+    url: str
+    watched_at: datetime = Field(
+        description=(
+            "Approximate time of the latest watch: when a refresh found it newly watched or "
+            "rewatched. Entries from the first import carry the import time."
+        )
+    )
+
+
+class HistorySearch(BaseModel):
+    items: list[HistoryItem]
+    hint: str | None = Field(None, description="Set when more matches exist than were returned.")
+    notice: str | None = Field(
+        None,
+        description=(
+            "Set when the Taste signals (Watch history and Liked videos) could not be refreshed; "
+            "data may be stale."
+        ),
+    )
+
+
+class LikedItem(BaseModel):
+    id: str
+    title: str
+    channel: str
+    url: str
+
+
+class LikedList(BaseModel):
+    items: list[LikedItem]
+    hint: str | None = Field(None, description="Set when more Liked videos exist than returned.")
+    notice: str | None = Field(
+        None,
+        description=(
+            "Set when the Taste signals (Watch history and Liked videos) could not be refreshed; "
+            "data may be stale."
+        ),
+    )
+
+
+class RefreshResult(BaseModel):
+    watch_history_added: int
+    watch_history_total: int
+    liked_added: int
+    liked_removed: int = Field(description="Videos no longer liked, removed from the store.")
+    liked_total: int = Field(description="All stored Liked videos, Shorts included.")
+
+
+def create_server(
+    *, store: Store, session: YouTubeSession, data_api: DataApi, clock: Clock
+) -> FastMCP:
+    mcp = FastMCP("youtube-mcp", mask_error_details=True)
+    refresh_lock = threading.Lock()  # one refresh at a time; FastMCP runs tools in threads
+
+    failure: tuple[datetime, str] | None = None  # last failed automatic refresh: when, notice
+
+    def refresh_history() -> int:
+        """Import Watch history entries watched since the last refresh; return how many are new.
+
+        The first refresh reads the whole feed; later ones stop after STOP_AFTER_STORED
+        consecutive stored entries. Rewatched videos move to the top. Raises
+        SessionUnavailable.
+        """
+        feed: list[tuple[HistoryEntry, int | None]] = []  # entry, stored seq
+        ids: set[str] = set()
+        stored_run = 0
+        read_any = False
+        for entry in session.watch_history():
+            read_any = True
+            if entry.music_play or entry.id in ids:
+                continue
+            ids.add(entry.id)
+            seq = store.watched_seq(entry.id)
+            feed.append((entry, seq))
+            stored_run = stored_run + 1 if seq is not None else 0
+            if stored_run >= STOP_AFTER_STORED:
+                break
+        if not read_any and store.count_watched():
+            # The feed is never empty once something was watched: the session is logged out.
+            raise SessionExpired()
+        now = clock()
+        added = store.record_watched(_watched_since_last_refresh(feed), watched_at=now)
+        store.set_last_refresh(WATCH_HISTORY_SOURCE, now)
+        return added
+
+    def refresh_liked() -> tuple[int, int]:
+        """Replace the stored Liked videos with the whole Liked videos feed, so unliked
+        videos disappear. Returns how many were added and removed. Raises
+        SessionUnavailable.
+        """
+        liked: dict[str, HistoryEntry] = {}
+        for entry in session.liked_videos():
+            liked.setdefault(entry.id, entry)
+        if not liked and store.count_liked():
+            # Unliking everything is far less likely than a logged-out session; keep the data.
+            raise SessionExpired()
+        added_removed = store.replace_liked(list(liked.values()))
+        store.set_last_refresh(LIKED_SOURCE, clock())
+        return added_removed
+
+    def refresh_signals() -> RefreshResult:
+        """Refresh every Taste signal. Raises SessionUnavailable."""
+        nonlocal failure
+        history_added = refresh_history()
+        liked_added, liked_removed = refresh_liked()
+        failure = None
+        return RefreshResult(
+            watch_history_added=history_added,
+            watch_history_total=store.count_watched(),
+            liked_added=liked_added,
+            liked_removed=liked_removed,
+            liked_total=store.count_liked(),
+        )
+
+    def is_fresh(now: datetime) -> bool:
+        lasts = [store.last_refresh(s) for s in (WATCH_HISTORY_SOURCE, LIKED_SOURCE)]
+        return all(last is not None and now - last <= STALE_AFTER for last in lasts)
+
+    def refresh_if_stale() -> str | None:
+        """Refresh Taste signals if the last refresh is over an hour old.
+
+        Returns a notice for the user when refreshing fails; stored data still serves.
+        """
+        nonlocal failure
+        with refresh_lock:
+            now = clock()
+            if is_fresh(now):
+                return None
+            if failure is not None and now - failure[0] <= RETRY_AFTER:
+                return failure[1]
+            try:
+                refresh_signals()
+            except SessionUnavailable as e:
+                log.warning("Taste signal refresh skipped: %s", e)
+                failure = (now, f"Showing stored data; refresh failed. {e}")
+                return failure[1]
+            except Exception:
+                log.exception("Taste signal refresh failed")
+                failure = (
+                    now,
+                    "Showing stored data; refreshing the Taste signals failed unexpectedly.",
+                )
+                return failure[1]
+        return None
+
+    def get_details(ids: list[str]) -> dict[str, VideoDetails]:
+        """Details for `ids`, from the cache where possible, else in one Data API batch."""
+        found = store.cached_videos(ids)
+        missing = [i for i in ids if i not in found]
+        if missing:
+            try:
+                fetched = data_api.get_videos(missing)
+            except DataApiError as e:
+                raise ToolError(str(e)) from e
+            store.cache_videos(fetched, fetched_at=clock())
+            found.update((v.id, v) for v in fetched)
+        return found
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Get video details",
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=True,
+        )
+    )
+    def get_video(
+        id_or_url: Annotated[
+            str,
+            Field(
+                description="An 11-character video ID, or a YouTube watch, youtu.be or shorts URL.",
+                max_length=500,
+            ),
+        ],
+    ) -> VideoDetails:
+        """Get a YouTube video's title, channel, tags, description, duration and URL.
+
+        Use it to judge what a video is about, e.g. before suggesting similar ones.
+        """
+        video_id = _require_video_id(id_or_url)
+        details = get_details([video_id]).get(video_id)
+        if details is None:
+            raise ToolError(f"No video found with ID {video_id!r}.")
+        return details
+
+    def search(query: str) -> list[str]:
+        """IDs of YouTube's best matches for `query` (one Data API search: 100 units)."""
+        try:
+            return data_api.search(query, SEARCH_MAX_RESULTS)
+        except DataApiError as e:
+            raise ToolError(str(e)) from e
+
+    def video_list(
+        ids: list[str],
+        *,
+        include_seen: bool,
+        include_shorts: bool,
+        limit: int,
+        shorts: set[str] | None = None,
+    ) -> VideoList:
+        """The shared result pipeline for search, home feed and Up next.
+
+        Takes candidate IDs, best first. Leaves out Seen videos unless `include_seen`,
+        then enriches the rest with details (cache first, one Data API batch for the rest)
+        and leaves out Shorts unless `include_shorts`. `shorts` holds IDs already known to
+        be Shorts (e.g. by their /shorts/ link): left out before enrichment, so they
+        spend no quota.
+        """
+        ids = list(dict.fromkeys(ids))
+        notice = None
+        left_out: list[str] = []
+        if not include_seen:
+            notice = refresh_if_stale()
+            seen = store.watched_ids(ids)
+            ids = [i for i in ids if i not in seen]
+            if seen:
+                left_out.append(f"{len(seen)} Seen videos (pass include_seen=true to include)")
+        linked_shorts = 0
+        if not include_shorts and shorts:
+            linked_shorts = sum(i in shorts for i in ids)
+            ids = [i for i in ids if i not in shorts]
+        details = get_details(ids) if ids else {}
+        found = [d for d in (details.get(i) for i in ids) if d is not None]
+        if not include_shorts:
+            left_out_shorts: list[VideoDetails] = []
+            kept: list[VideoDetails] = []
+            for d in found:
+                (left_out_shorts if is_short(d.url, d.duration_seconds) else kept).append(d)
+            found = kept
+            short_count = linked_shorts + len(left_out_shorts)
+            if short_count:
+                left_out.append(f"{short_count} Shorts (pass include_shorts=true to include)")
+        items = [
+            VideoItem(
+                id=d.id,
+                title=d.title,
+                channel=d.channel,
+                duration_seconds=d.duration_seconds,
+                url=d.url,
+            )
+            for d in found
+        ]
+        hints = []
+        if len(items) > limit:
+            hints.append(f"Showing the first {limit} results; more exist. Raise limit for more.")
+        if left_out:
+            hints.append(f"Left out {' and '.join(left_out)}.")
+        return VideoList(items=items[:limit], hint=" ".join(hints) or None, notice=notice)
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Search YouTube",
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=True,
+        )
+    )
+    def search_youtube(
+        query: Annotated[
+            str,
+            Field(
+                description="What to search YouTube for, e.g. 'rust async tutorial'.",
+                min_length=1,
+                max_length=200,
+            ),
+        ],
+        include_seen: Annotated[
+            bool, Field(description="Also return Seen videos (in the Watch history).")
+        ] = False,
+        include_shorts: Annotated[bool, Field(description="Also return Shorts.")] = False,
+        limit: Annotated[int, Field(description="Most results to return.", ge=1, le=50)] = 10,
+    ) -> VideoList:
+        """Search YouTube for videos; returns ID, title, channel, duration and URL of each.
+
+        Seen videos and Shorts are left out unless asked for. Each call costs 100 of the
+        daily 10,000 Data API quota units, so prefer one well-chosen query over many.
+        """
+        return video_list(
+            search(query), include_seen=include_seen, include_shorts=include_shorts, limit=limit
+        )
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Get Up next",
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=True,
+        )
+    )
+    def get_up_next(
+        video: Annotated[
+            str,
+            Field(
+                description="An 11-character video ID, or a YouTube watch, youtu.be or shorts URL.",
+                max_length=500,
+            ),
+        ],
+        include_seen: Annotated[
+            bool, Field(description="Also return Seen videos (in the Watch history).")
+        ] = False,
+        include_shorts: Annotated[bool, Field(description="Also return Shorts.")] = False,
+        limit: Annotated[int, Field(description="Most results to return.", ge=1, le=50)] = 10,
+    ) -> UpNextList:
+        """YouTube's own personalised Up next list for a video: what YouTube would suggest
+        watching after it. Returns ID, title, channel, duration and URL of each.
+
+        Seen videos and Shorts are left out unless asked for. If Up next can't be read,
+        falls back to a YouTube search (100 Data API quota units) and says so.
+        """
+        video_id = _require_video_id(video)
+        session_notice = None
+        try:
+            found = [e for e in session.up_next(video_id) if e.id != video_id]
+        except SessionUnavailable as e:
+            log.warning("Up next unavailable, falling back to search: %s", e)
+            session_notice = str(e)
+        except Exception:
+            log.exception("Reading Up next failed; falling back to search")
+        else:
+            if found:
+                result = video_list(
+                    [e.id for e in found],
+                    include_seen=include_seen,
+                    include_shorts=include_shorts,
+                    limit=limit,
+                    shorts={e.id for e in found if e.short},
+                )
+                return UpNextList(**result.model_dump())
+            # An empty Up next is unreadable, not a real answer: YouTube always lists some.
+            log.warning("Up next lists no other videos; falling back to search")
+
+        try:
+            source = get_details([video_id]).get(video_id)
+            if source is None:
+                raise ToolError(f"No video found with ID {video_id!r}.")
+            result = video_list(
+                [i for i in search(f"{source.title} {source.channel}") if i != video_id],
+                include_seen=include_seen,
+                include_shorts=include_shorts,
+                limit=limit,
+            )
+        except ToolError as e:
+            if session_notice:
+                raise ToolError(f"{session_notice} Searching instead failed too: {e}") from e
+            raise
+        notice = result.notice
+        if session_notice and (notice is None or session_notice not in notice):
+            notice = f"{notice} {session_notice}" if notice else session_notice
+        return UpNextList(
+            **result.model_dump(exclude={"notice"}),
+            notice=notice,
+            fallback=(
+                "YouTube's Up next could not be read, so these come from a YouTube search for "
+                "the video's title and channel."
+            ),
+        )
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Get home feed",
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=True,
+        )
+    )
+    def get_home_feed(
+        include_seen: Annotated[
+            bool, Field(description="Also return Seen videos (in the Watch history).")
+        ] = False,
+        include_shorts: Annotated[bool, Field(description="Also return Shorts.")] = False,
+        limit: Annotated[int, Field(description="Most results to return.", ge=1, le=50)] = 10,
+    ) -> VideoList:
+        """Get the user's YouTube home feed: what YouTube currently thinks they'd like.
+
+        Returns ID, title, channel, duration and URL of each video, top of the feed first.
+        Seen videos and Shorts are left out unless asked for.
+        """
+        try:
+            # Close the feed after the top entries, so no further page is fetched.
+            with closing(session.home_feed()) as entries:
+                feed = list(islice(entries, HOME_FEED_ENTRIES))
+            if not feed:
+                # A logged-in home feed is never empty: the session is logged out.
+                raise SessionExpired()
+        except SessionUnavailable as e:
+            raise ToolError(str(e)) from e
+        return video_list(
+            [e.id for e in feed],
+            include_seen=include_seen,
+            include_shorts=include_shorts,
+            limit=limit,
+            shorts={e.id for e in feed if is_short(e.url, e.duration_seconds)},
+        )
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Refresh Taste signals",
+            read_only_hint=False,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=True,
+        )
+    )
+    def refresh() -> RefreshResult:
+        """Fetch new Watch history entries and the current Liked videos from the user's
+        YouTube session now. Videos no longer liked are removed.
+
+        Other tools already refresh by themselves when stored data is over an hour old;
+        call this only to pick up something watched in the last hour.
+        """
+        with refresh_lock:
+            try:
+                return refresh_signals()
+            except SessionUnavailable as e:
+                raise ToolError(str(e)) from e
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Search Watch history",
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=False,
+        )
+    )
+    def search_history(
+        query: Annotated[
+            str,
+            Field(
+                description="Keywords matched against titles and channel names, e.g. 'rust async'.",
+                min_length=1,
+                max_length=200,
+            ),
+        ],
+        limit: Annotated[int, Field(description="Most results to return.", ge=1, le=50)] = 10,
+    ) -> HistorySearch:
+        """Search the user's YouTube Watch history (Seen videos) by keyword.
+
+        Every word must match a title or channel word (as a prefix); best matches first.
+        Use it to find "that video about X I watched". Shorts are included on purpose: the
+        Watch history is a record of what was watched, not a suggestion.
+        """
+        notice = refresh_if_stale()
+        found = store.search_watched(query, limit + 1)
+        items = [
+            HistoryItem(
+                id=w.id, title=w.title, channel=w.channel, url=w.url, watched_at=w.watched_at
+            )
+            for w in found[:limit]
+        ]
+        hint = (
+            f"Showing the first {limit} matches; more exist. Raise limit or refine the query."
+            if len(found) > limit
+            else None
+        )
+        return HistorySearch(items=items, hint=hint, notice=notice)
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="List Liked videos",
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=False,
+        )
+    )
+    def get_liked(
+        limit: Annotated[int, Field(description="Most videos to return.", ge=1, le=50)] = 10,
+    ) -> LikedList:
+        """List the videos the user gave a thumbs-up on YouTube, most recently liked first.
+
+        A strong Taste signal: use it to learn what the user explicitly enjoyed.
+        Shorts are left out.
+        """
+        notice = refresh_if_stale()
+        found = store.liked(limit + 1)
+        items = [LikedItem(id=v.id, title=v.title, channel=v.channel, url=v.url) for v in found]
+        hint = (
+            f"Showing the {limit} most recently liked videos; more exist. Raise limit to see more."
+            if len(found) > limit
+            else None
+        )
+        return LikedList(items=items[:limit], hint=hint, notice=notice)
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Get taste profile",
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=False,
+        )
+    )
+    def get_taste_profile() -> TasteProfile:
+        """Summarise the user's YouTube taste: top channels and topics from the Watch
+        history and Liked videos, weighted towards recent viewing, Liked videos counting
+        more than plain watches. Shorts and Music plays don't count.
+
+        Call it first when suggesting videos, instead of loading the whole Watch history.
+        """
+        notice = refresh_if_stale()
+        found = taste_profile(store.all_watched(), store.all_liked())
+        found.notice = notice
+        return found
+
+    return mcp
+
+
+def _require_video_id(id_or_url: str) -> str:
+    video_id = parse_video_id(id_or_url)
+    if video_id is None:
+        raise ToolError(
+            f"{id_or_url!r} is not a YouTube video ID or URL. "
+            "Pass an 11-character ID or a watch, youtu.be or shorts URL."
+        )
+    return video_id
+
+
+def _watched_since_last_refresh(
+    feed: list[tuple[HistoryEntry, int | None]],
+) -> list[HistoryEntry]:
+    """The top of the feed (newest first) that was watched since the last refresh.
+
+    That is everything down to the lowest entry that is new, or stored but moved above an
+    entry it used to be older than (a rewatch). Stored entries below it are untouched.
+    """
+    newest_below = -1
+    for i in range(len(feed) - 1, -1, -1):
+        seq = feed[i][1]
+        if seq is None or seq < newest_below:
+            return [e for e, _ in feed[: i + 1]]
+        newest_below = max(newest_below, seq)
+    return []

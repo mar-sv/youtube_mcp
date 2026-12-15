@@ -1,0 +1,254 @@
+"""SQLite Store: local copy of Taste signals and the video details cache.
+
+One connection, shared by FastMCP's worker threads, so every access holds a lock.
+"""
+
+import re
+import sqlite3
+import threading
+from collections.abc import Iterable, Sequence
+from datetime import datetime
+from pathlib import Path
+
+from pydantic import BaseModel
+
+from youtube_mcp.data_api import VideoDetails
+from youtube_mcp.session import HistoryEntry
+from youtube_mcp.shorts import SHORT_MAX_SECONDS, SHORTS_PATH
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS video_details (
+    id TEXT PRIMARY KEY,
+    details TEXT NOT NULL,
+    fetched_at TEXT NOT NULL
+);
+-- seq grows with recency: newest Watch history entry has the highest seq.
+CREATE TABLE IF NOT EXISTS watch_history (
+    seq INTEGER PRIMARY KEY,
+    id TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    channel TEXT NOT NULL,
+    url TEXT NOT NULL,
+    duration_seconds INTEGER,
+    watched_at TEXT NOT NULL
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS watch_history_fts USING fts5(
+    title, channel, content='watch_history', content_rowid='seq'
+);
+CREATE TRIGGER IF NOT EXISTS watch_history_ai AFTER INSERT ON watch_history BEGIN
+    INSERT INTO watch_history_fts (rowid, title, channel)
+    VALUES (new.seq, new.title, new.channel);
+END;
+CREATE TRIGGER IF NOT EXISTS watch_history_ad AFTER DELETE ON watch_history BEGIN
+    INSERT INTO watch_history_fts (watch_history_fts, rowid, title, channel)
+    VALUES ('delete', old.seq, old.title, old.channel);
+END;
+-- position 0 is the most recently liked video, as in the Liked videos feed.
+CREATE TABLE IF NOT EXISTS liked_videos (
+    position INTEGER PRIMARY KEY,
+    id TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    channel TEXT NOT NULL,
+    url TEXT NOT NULL,
+    duration_seconds INTEGER
+);
+CREATE TABLE IF NOT EXISTS refreshes (
+    source TEXT PRIMARY KEY,
+    refreshed_at TEXT NOT NULL
+);
+"""
+
+_WORD = re.compile(r"\w+")
+
+
+class Watched(BaseModel):
+    """A stored Watch history entry."""
+
+    id: str
+    title: str
+    channel: str
+    url: str
+    duration_seconds: int | None
+    watched_at: datetime
+
+
+class Liked(BaseModel):
+    """A stored Liked video."""
+
+    id: str
+    title: str
+    channel: str
+    url: str
+    duration_seconds: int | None
+
+
+def default_path() -> Path:
+    """Absolute path of the Store under the user's home folder."""
+    return Path.home().resolve() / ".youtube_mcp" / "youtube_mcp.db"
+
+
+class Store:
+    def __init__(self, path: Path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
+        self._db = sqlite3.connect(path, check_same_thread=False)
+        with self._lock, self._db:
+            self._db.executescript(_SCHEMA)
+
+    def cached_videos(self, ids: Iterable[str]) -> dict[str, VideoDetails]:
+        """Cached details for those of `ids` that are in the cache."""
+        ids = list(ids)
+        if not ids:
+            return {}
+        marks = ",".join("?" * len(ids))
+        with self._lock:
+            rows = self._db.execute(
+                f"SELECT details FROM video_details WHERE id IN ({marks})", ids
+            ).fetchall()
+        videos = (VideoDetails.model_validate_json(details) for (details,) in rows)
+        return {v.id: v for v in videos}
+
+    def cache_videos(self, videos: Iterable[VideoDetails], fetched_at: datetime) -> None:
+        with self._lock, self._db:
+            self._db.executemany(
+                "INSERT OR REPLACE INTO video_details (id, details, fetched_at) VALUES (?, ?, ?)",
+                [(v.id, v.model_dump_json(), fetched_at.isoformat()) for v in videos],
+            )
+
+    def watched_seq(self, video_id: str) -> int | None:
+        """Recency rank of a stored Watch history entry (higher is newer), or None."""
+        with self._lock:
+            row = self._db.execute(
+                "SELECT seq FROM watch_history WHERE id = ?", (video_id,)
+            ).fetchone()
+        return row[0] if row else None
+
+    def record_watched(self, entries: Sequence[HistoryEntry], watched_at: datetime) -> int:
+        """Put entries watched since the last refresh (newest first) above all stored ones.
+
+        New entries are added; stored ones (rewatches) move to the top with the new
+        `watched_at`. Returns how many were new.
+        """
+        rows = [
+            (e.id, e.title, e.channel, e.url, e.duration_seconds, watched_at.isoformat())
+            for e in reversed(entries)
+        ]
+        with self._lock, self._db:
+            (before,) = self._db.execute("SELECT count(*) FROM watch_history").fetchone()
+            for row in rows:
+                self._db.execute("DELETE FROM watch_history WHERE id = ?", (row[0],))
+                self._db.execute(
+                    "INSERT INTO watch_history "
+                    "(seq, id, title, channel, url, duration_seconds, watched_at) "
+                    "VALUES ((SELECT coalesce(max(seq), 0) + 1 FROM watch_history), "
+                    "?, ?, ?, ?, ?, ?)",
+                    row,
+                )
+            (after,) = self._db.execute("SELECT count(*) FROM watch_history").fetchone()
+        return after - before
+
+    def watched_ids(self, ids: Iterable[str]) -> set[str]:
+        """Those of `ids` that are in the Watch history (Seen videos)."""
+        ids = list(ids)
+        if not ids:
+            return set()
+        marks = ",".join("?" * len(ids))
+        with self._lock:
+            rows = self._db.execute(
+                f"SELECT id FROM watch_history WHERE id IN ({marks})", ids
+            ).fetchall()
+        return {i for (i,) in rows}
+
+    def count_watched(self) -> int:
+        with self._lock:
+            (n,) = self._db.execute("SELECT count(*) FROM watch_history").fetchone()
+        return n
+
+    def search_watched(self, query: str, limit: int) -> list[Watched]:
+        """Watch history entries whose title or channel match every word of `query`,
+        best match first. Words match as prefixes."""
+        words = _WORD.findall(query)
+        if not words:
+            return []
+        match = " ".join(f'"{w}"*' for w in words)
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT h.id, h.title, h.channel, h.url, h.duration_seconds, h.watched_at "
+                "FROM watch_history_fts f JOIN watch_history h ON h.seq = f.rowid "
+                "WHERE watch_history_fts MATCH ? ORDER BY f.rank, h.seq DESC LIMIT ?",
+                (match, limit),
+            ).fetchall()
+        keys = ("id", "title", "channel", "url", "duration_seconds", "watched_at")
+        return [Watched.model_validate(dict(zip(keys, row, strict=True))) for row in rows]
+
+    def replace_liked(self, entries: Sequence[HistoryEntry]) -> tuple[int, int]:
+        """Make the stored Liked videos exactly `entries` (the whole feed, newest first,
+        no duplicate IDs). Returns how many were added and how many removed (unliked)."""
+        rows = [
+            (n, e.id, e.title, e.channel, e.url, e.duration_seconds) for n, e in enumerate(entries)
+        ]
+        with self._lock, self._db:
+            before = {id_ for (id_,) in self._db.execute("SELECT id FROM liked_videos")}
+            self._db.execute("DELETE FROM liked_videos")
+            self._db.executemany(
+                "INSERT INTO liked_videos (position, id, title, channel, url, duration_seconds) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                rows,
+            )
+        after = {e.id for e in entries}
+        return len(after - before), len(before - after)
+
+    def count_liked(self) -> int:
+        with self._lock:
+            (n,) = self._db.execute("SELECT count(*) FROM liked_videos").fetchone()
+        return n
+
+    def liked(self, limit: int) -> list[Liked]:
+        """Stored Liked videos that are not Shorts, most recently liked first.
+
+        Same rule as `shorts.is_short`, in SQL.
+        """
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT id, title, channel, url, duration_seconds FROM liked_videos "
+                "WHERE instr(url, ?) = 0 "
+                "AND NOT coalesce(duration_seconds > 0 AND duration_seconds <= ?, 0) "
+                "ORDER BY position LIMIT ?",
+                (SHORTS_PATH, SHORT_MAX_SECONDS, limit),
+            ).fetchall()
+        keys = ("id", "title", "channel", "url", "duration_seconds")
+        return [Liked.model_validate(dict(zip(keys, row, strict=True))) for row in rows]
+
+    def last_refresh(self, source: str) -> datetime | None:
+        with self._lock:
+            row = self._db.execute(
+                "SELECT refreshed_at FROM refreshes WHERE source = ?", (source,)
+            ).fetchone()
+        return datetime.fromisoformat(row[0]) if row else None
+
+    def set_last_refresh(self, source: str, at: datetime) -> None:
+        with self._lock, self._db:
+            self._db.execute(
+                "INSERT OR REPLACE INTO refreshes (source, refreshed_at) VALUES (?, ?)",
+                (source, at.isoformat()),
+            )
+
+    def all_watched(self) -> list[Watched]:
+        """The whole stored Watch history, newest first."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT id, title, channel, url, duration_seconds, watched_at "
+                "FROM watch_history ORDER BY seq DESC"
+            ).fetchall()
+        keys = ("id", "title", "channel", "url", "duration_seconds", "watched_at")
+        return [Watched.model_validate(dict(zip(keys, row, strict=True))) for row in rows]
+
+    def all_liked(self) -> list[Liked]:
+        """All stored Liked videos, most recently liked first."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT id, title, channel, url, duration_seconds FROM liked_videos "
+                "ORDER BY position"
+            ).fetchall()
+        keys = ("id", "title", "channel", "url", "duration_seconds")
+        return [Liked.model_validate(dict(zip(keys, row, strict=True))) for row in rows]
