@@ -14,6 +14,7 @@ from pydantic import BaseModel
 
 from youtube_mcp.data_api import VideoDetails
 from youtube_mcp.session import HistoryEntry
+from youtube_mcp.shorts import SHORT_MAX_SECONDS, SHORTS_PATH
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS video_details (
@@ -202,18 +203,18 @@ class Store:
             (n,) = self._db.execute("SELECT count(*) FROM liked_videos").fetchone()
         return n
 
-    def liked(self, limit: int, *, short_max_seconds: int) -> list[Liked]:
+    def liked(self, limit: int) -> list[Liked]:
         """Stored Liked videos that are not Shorts, most recently liked first.
 
-        A Short has a /shorts/ URL or a known duration of at most `short_max_seconds`.
+        Same rule as `shorts.is_short`, in SQL.
         """
         with self._lock:
             rows = self._db.execute(
                 "SELECT id, title, channel, url, duration_seconds FROM liked_videos "
-                "WHERE url NOT LIKE '%/shorts/%' "
+                "WHERE instr(url, ?) = 0 "
                 "AND NOT coalesce(duration_seconds > 0 AND duration_seconds <= ?, 0) "
                 "ORDER BY position LIMIT ?",
-                (short_max_seconds, limit),
+                (SHORTS_PATH, SHORT_MAX_SECONDS, limit),
             ).fetchall()
         keys = ("id", "title", "channel", "url", "duration_seconds")
         return [Liked.model_validate(dict(zip(keys, row, strict=True))) for row in rows]
@@ -231,3 +232,23 @@ class Store:
                 "INSERT OR REPLACE INTO refreshes (source, refreshed_at) VALUES (?, ?)",
                 (source, at.isoformat()),
             )
+
+    def all_watched(self) -> list[Watched]:
+        """The whole stored Watch history, newest first."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT id, title, channel, url, duration_seconds, watched_at "
+                "FROM watch_history ORDER BY seq DESC"
+            ).fetchall()
+        keys = ("id", "title", "channel", "url", "duration_seconds", "watched_at")
+        return [Watched.model_validate(dict(zip(keys, row, strict=True))) for row in rows]
+
+    def all_liked(self) -> list[Liked]:
+        """All stored Liked videos, most recently liked first."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT id, title, channel, url, duration_seconds FROM liked_videos "
+                "ORDER BY position"
+            ).fetchall()
+        keys = ("id", "title", "channel", "url", "duration_seconds")
+        return [Liked.model_validate(dict(zip(keys, row, strict=True))) for row in rows]

@@ -8,6 +8,8 @@ import sys
 import threading
 from pathlib import Path
 
+import pytest
+
 MESSAGES = [
     {
         "jsonrpc": "2.0",
@@ -38,16 +40,30 @@ def test_stdout_is_pure_json_rpc_and_lists_tools(tmp_path: Path):
         env=env,
     )
     assert proc.stdin is not None and proc.stdout is not None
-    lines: queue.Queue[str] = queue.Queue()
+    lines: queue.Queue[str | None] = queue.Queue()
     stdout = proc.stdout
-    threading.Thread(target=lambda: [lines.put(line) for line in stdout], daemon=True).start()
+
+    def pump() -> None:
+        try:
+            for line in stdout:
+                lines.put(line)
+        except ValueError:  # stdout closed by the test
+            pass
+        lines.put(None)  # EOF
+
+    threading.Thread(target=pump, daemon=True).start()
     try:
         # Keep stdin open until the answer arrives: the server may exit at EOF before answering.
         proc.stdin.write("".join(json.dumps(m) + "\n" for m in MESSAGES))
         proc.stdin.flush()
         responses = []
         while not any(r.get("id") == 2 for r in responses):
-            line = lines.get(timeout=TIMEOUT_SECONDS)
+            try:
+                line = lines.get(timeout=TIMEOUT_SECONDS)
+            except queue.Empty:
+                pytest.fail(f"server sent no tools/list reply within {TIMEOUT_SECONDS}s")
+            if line is None:  # EOF
+                pytest.fail(f"server exited (code {proc.poll()}) before replying to tools/list")
             if line.strip():
                 responses.append(json.loads(line))  # fails on any stray output
     finally:
@@ -57,12 +73,14 @@ def test_stdout_is_pure_json_rpc_and_lists_tools(tmp_path: Path):
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait()
+        proc.stdout.close()
 
     assert all(r.get("jsonrpc") == "2.0" for r in responses)
     tools = next(r for r in responses if r.get("id") == 2)["result"]["tools"]
     assert {t["name"] for t in tools} == {
         "get_home_feed",
         "get_liked",
+        "get_taste_profile",
         "get_video",
         "refresh",
         "search_history",

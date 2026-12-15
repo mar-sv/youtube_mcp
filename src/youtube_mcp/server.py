@@ -14,7 +14,9 @@ from pydantic import BaseModel, Field
 
 from youtube_mcp.data_api import SEARCH_MAX_RESULTS, DataApi, DataApiError, VideoDetails
 from youtube_mcp.session import HistoryEntry, SessionExpired, SessionUnavailable, YouTubeSession
+from youtube_mcp.shorts import is_short
 from youtube_mcp.store import Store
+from youtube_mcp.taste import TasteProfile, taste_profile
 from youtube_mcp.video_ids import parse_video_id
 
 Clock = Callable[[], datetime]
@@ -36,8 +38,6 @@ WATCH_HISTORY_SOURCE = "watch_history"
 LIKED_SOURCE = "liked_videos"
 HOME_FEED_ENTRIES = 50
 """get_home_feed reads this many home feed entries: one Data API details batch."""
-SHORT_MAX_SECONDS = 60
-"""A video this long or shorter is a Short."""
 
 
 class VideoItem(BaseModel):
@@ -101,7 +101,7 @@ class RefreshResult(BaseModel):
     watch_history_total: int
     liked_added: int
     liked_removed: int = Field(description="Videos no longer liked, removed from the store.")
-    liked_total: int
+    liked_total: int = Field(description="All stored Liked videos, Shorts included.")
 
 
 def create_server(
@@ -259,9 +259,9 @@ def create_server(
 
         Takes candidate IDs, best first. Leaves out Seen videos unless `include_seen`,
         then enriches the rest with details (cache first, one Data API batch for the rest)
-        and leaves out Shorts unless `include_shorts`. `shorts` holds IDs known to be
-        Shorts by their /shorts/ link: Shorts whatever their duration, and left out
-        before enrichment, so they spend no quota.
+        and leaves out Shorts unless `include_shorts`. `shorts` holds IDs already known to
+        be Shorts (e.g. by their /shorts/ link): left out before enrichment, so they
+        spend no quota.
         """
         ids = list(dict.fromkeys(ids))
         notice = None
@@ -279,8 +279,12 @@ def create_server(
         details = get_details(ids) if ids else {}
         found = [d for d in (details.get(i) for i in ids) if d is not None]
         if not include_shorts:
-            short_count = linked_shorts + sum(_is_short(d) for d in found)
-            found = [d for d in found if not _is_short(d)]
+            left_out_shorts: list[VideoDetails] = []
+            kept: list[VideoDetails] = []
+            for d in found:
+                (left_out_shorts if is_short(d.url, d.duration_seconds) else kept).append(d)
+            found = kept
+            short_count = linked_shorts + len(left_out_shorts)
             if short_count:
                 left_out.append(f"{short_count} Shorts (pass include_shorts=true to include)")
         items = [
@@ -367,7 +371,7 @@ def create_server(
             include_seen=include_seen,
             include_shorts=include_shorts,
             limit=limit,
-            shorts={e.id for e in feed if "/shorts/" in e.url},
+            shorts={e.id for e in feed if is_short(e.url, e.duration_seconds)},
         )
 
     @mcp.tool(
@@ -450,7 +454,7 @@ def create_server(
         Shorts are left out.
         """
         notice = refresh_if_stale()
-        found = store.liked(limit + 1, short_max_seconds=SHORT_MAX_SECONDS)
+        found = store.liked(limit + 1)
         items = [LikedItem(id=v.id, title=v.title, channel=v.channel, url=v.url) for v in found]
         hint = (
             f"Showing the {limit} most recently liked videos; more exist. Raise limit to see more."
@@ -459,13 +463,28 @@ def create_server(
         )
         return LikedList(items=items[:limit], hint=hint, notice=notice)
 
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Get taste profile",
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=False,
+        )
+    )
+    def get_taste_profile() -> TasteProfile:
+        """Summarise the user's YouTube taste: top channels and topics from the Watch
+        history and Liked videos, weighted towards recent viewing, Liked videos counting
+        more than plain watches. Shorts and Music plays don't count.
+
+        Call it first when suggesting videos, instead of loading the whole Watch history.
+        """
+        notice = refresh_if_stale()
+        found = taste_profile(store.all_watched(), store.all_liked())
+        found.notice = notice
+        return found
+
     return mcp
-
-
-def _is_short(video: VideoDetails) -> bool:
-    """Whether a video is a Short by its duration. Unknown (None or legacy 0) is not."""
-    d = video.duration_seconds
-    return d is not None and 0 < d <= SHORT_MAX_SECONDS
 
 
 def _watched_since_last_refresh(
