@@ -254,6 +254,18 @@ def test_empty_watch_history_reads_as_empty():
     assert list(session(FakeYtDlp(browse={"FEhistory": response})).watch_history()) == []
 
 
+def test_a_message_that_is_not_the_empty_state_raises_unreadable():
+    response = recorded("history_logged_out.json")
+    response["responseContext"]["mainAppWebResponseContext"]["loggedOut"] = False
+    sections = response["contents"]["twoColumnBrowseResultsRenderer"]["tabs"][0]["tabRenderer"][
+        "content"
+    ]["sectionListRenderer"]["contents"]
+    del sections[0]["itemSectionRenderer"]["contents"][0]["messageRenderer"]["style"]
+
+    with pytest.raises(HistoryUnreadable):
+        list(session(FakeYtDlp(browse={"FEhistory": response})).watch_history())
+
+
 def test_logged_out_answer_raises_expired():
     ytdlp = FakeYtDlp(browse={"FEhistory": recorded("history_logged_out.json")})
 

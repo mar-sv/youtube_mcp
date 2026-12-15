@@ -358,7 +358,8 @@ def _history_page(response: Any, today: date, day: date | None) -> _HistoryPage:
 
     `day` is the Watch day a headerless first section continues. Raises SessionExpired for
     a logged-out answer, and HistoryUnreadable when the page has neither an entry nor a
-    continuation, unless it shows a message instead (an empty or paused Watch history).
+    continuation, unless it shows the empty-state message (an empty or paused Watch
+    history).
     """
     context = _get(response, "responseContext", "mainAppWebResponseContext")
     if isinstance(context, dict) and context.get("loggedOut"):
@@ -392,7 +393,7 @@ def _history_page(response: Any, today: date, day: date | None) -> _HistoryPage:
             entries.append(video.model_copy(update={"watch_day": day}))
         contents = section.get("contents")
         message = message or any(
-            isinstance(c, dict) and "messageRenderer" in c
+            _get(c, "messageRenderer", "style", "value") == "RENDER_STYLE_EMPTY_STATE"
             for c in (contents if isinstance(contents, list) else [])
         )
     if not entries and not continuation and not message:

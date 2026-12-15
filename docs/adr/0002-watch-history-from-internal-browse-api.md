@@ -11,3 +11,4 @@ yt-dlp's `:ythis` parser stopped returning channels (YouTube moved history to lo
 
 - Liked videos, the home feed and Up next stay on yt-dlp.
 - The headers are requested in English (`hl=en`) so the Watch day can be parsed.
+- YouTube files the history by the IANA client `timeZone` and ignores `utcOffsetMinutes`, so the local offset is sent as `Etc/GMT∓H`. Half-hour offsets have no such name and fall back to UTC days.

@@ -42,7 +42,6 @@
              "commandContext": {
               "onTap": {
                "innertubeCommand": {
-                "clickTrackingParams": "CMEBENTEDBgAIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
                 "commandMetadata": {
                  "webCommandMetadata": {
                   "url": "/@ChristmasAura-w2m",
@@ -106,7 +105,6 @@
             "iconName": "MORE_VERT",
             "onTap": {
              "innertubeCommand": {
-              "clickTrackingParams": "CMIBEPBbIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
               "showSheetCommand": {
                "panelLoadingStrategy": {
                 "inlineContent": {
@@ -129,18 +127,10 @@
                         ]
                        },
                        "rendererContext": {
-                        "loggingContext": {
-                         "loggingDirectives": {
-                          "trackingParams": "CMUBEP6YBBgAIhMI-cXP_pHVmAMVfsx7AB1JRDB_",
-                          "visibility": {
-                           "types": "12"
-                          }
-                         }
-                        },
+                        "loggingContext": {},
                         "commandContext": {
                          "onTap": {
                           "innertubeCommand": {
-                           "clickTrackingParams": "CMUBEP6YBBgAIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
                            "commandMetadata": {
                             "webCommandMetadata": {
                              "sendPost": true
@@ -150,13 +140,11 @@
                             "signal": "CLIENT_SIGNAL",
                             "actions": [
                              {
-                              "clickTrackingParams": "CMUBEP6YBBgAIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
                               "addToPlaylistCommand": {
                                "openMiniplayer": true,
                                "videoId": "iI2OLsmO8n0",
                                "listType": "PLAYLIST_EDIT_LIST_TYPE_QUEUE",
                                "onCreateListCommand": {
-                                "clickTrackingParams": "CMUBEP6YBBgAIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
                                 "commandMetadata": {
                                  "webCommandMetadata": {
                                   "sendPost": true,
@@ -174,7 +162,6 @@
                                 "iI2OLsmO8n0"
                                ],
                                "videoCommand": {
-                                "clickTrackingParams": "CMUBEP6YBBgAIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
                                 "commandMetadata": {
                                  "webCommandMetadata": {
                                   "url": "/watch?v=iI2OLsmO8n0",
@@ -211,18 +198,10 @@
                         ]
                        },
                        "rendererContext": {
-                        "loggingContext": {
-                         "loggingDirectives": {
-                          "trackingParams": "CMQBEJSsCRgBIhMI-cXP_pHVmAMVfsx7AB1JRDB_",
-                          "visibility": {
-                           "types": "12"
-                          }
-                         }
-                        },
+                        "loggingContext": {},
                         "commandContext": {
                          "onTap": {
                           "innertubeCommand": {
-                           "clickTrackingParams": "CMQBEJSsCRgBIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
                            "commandMetadata": {
                             "webCommandMetadata": {
                              "url": "https://accounts.google.com/ServiceLogin?service=youtube&uilel=3&passive=true&continue=https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26app%3Ddesktop%26hl%3Den&hl=en",
@@ -232,7 +211,6 @@
                            },
                            "signInEndpoint": {
                             "nextEndpoint": {
-                             "clickTrackingParams": "CMQBEJSsCRgBIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
                              "showSheetCommand": {
                               "panelLoadingStrategy": {
                                "requestTemplate": {
@@ -267,7 +245,6 @@
                         "commandContext": {
                          "onTap": {
                           "innertubeCommand": {
-                           "clickTrackingParams": "CMIBEPBbIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
                            "commandMetadata": {
                             "webCommandMetadata": {
                              "sendPost": true,
@@ -278,11 +255,9 @@
                             "serializedShareEntity": "CgtpSTJPTHNtTzhuMA%3D%3D",
                             "commands": [
                              {
-                              "clickTrackingParams": "CMIBEPBbIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
                               "openPopupAction": {
                                "popup": {
                                 "unifiedSharePanelRenderer": {
-                                 "trackingParams": "CMMBEI5iIhMI-cXP_pHVmAMVfsx7AB1JRDB_",
                                  "showLoadingSpinner": true
                                 }
                                },
@@ -309,7 +284,6 @@
             },
             "accessibilityText": "More actions",
             "style": "BUTTON_VIEW_MODEL_STYLE_MONO",
-            "trackingParams": "CMIBEPBbIhMI-cXP_pHVmAMVfsx7AB1JRDB_",
             "type": "BUTTON_VIEW_MODEL_TYPE_TEXT",
             "buttonSize": "BUTTON_VIEW_MODEL_SIZE_DEFAULT",
             "state": "BUTTON_VIEW_MODEL_STATE_ACTIVE"
@@ -320,21 +294,13 @@
         "contentId": "iI2OLsmO8n0",
         "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
         "rendererContext": {
-         "loggingContext": {
-          "loggingDirectives": {
-           "trackingParams": "CMEBENTEDBgAIhMI-cXP_pHVmAMVfsx7AB1JRDB_",
-           "visibility": {
-            "types": "12"
-           }
-          }
-         },
+         "loggingContext": {},
          "accessibilityContext": {
           "label": "🎅 Top Christmas Songs 2027 🎄 Best Christmas Music Playlist | Merry Christmas & Holiday Hits 3 hours, 17 minutes"
          },
          "commandContext": {
           "onTap": {
            "innertubeCommand": {
-            "clickTrackingParams": "CMEBENTEDBgAIhMI-cXP_pHVmAMVfsx7AB1JRDB_MgdyZWxhdGVkSMS7ga29mI6GdZoBBQgBEPgdygEE0vVEpw==",
             "commandMetadata": {
              "webCommandMetadata": {
               "url": "/watch?v=iI2OLsmO8n0&list=RDiI2OLsmO8n0&start_radio=1&pp=oAcB",
@@ -349,9 +315,7 @@
              "playerParams": "oAcB",
              "nofollow": true,
              "loggingContext": {
-              "vssLoggingContext": {
-               "serializedContextData": "Gg1SRGlJMk9Mc21POG4w"
-              }
+              "vssLoggingContext": {}
              }
             }
            }
@@ -388,7 +352,6 @@
              "commandContext": {
               "onTap": {
                "innertubeCommand": {
-                "clickTrackingParams": "CLwBENTEDBgBIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
                 "commandMetadata": {
                  "webCommandMetadata": {
                   "url": "/@TimelessChristmasSongs12",
@@ -448,8 +411,7 @@
                {
                 "badgeViewModel": {
                  "badgeText": "New",
-                 "badgeStyle": "BADGE_DEFAULT",
-                 "trackingParams": "CLwBENTEDBgBIhMI-cXP_pHVmAMVfsx7AB1JRDB_"
+                 "badgeStyle": "BADGE_DEFAULT"
                 }
                }
               ]
@@ -463,7 +425,6 @@
             "iconName": "MORE_VERT",
             "onTap": {
              "innertubeCommand": {
-              "clickTrackingParams": "CL0BEPBbIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
               "showSheetCommand": {
                "panelLoadingStrategy": {
                 "inlineContent": {
@@ -486,18 +447,10 @@
                         ]
                        },
                        "rendererContext": {
-                        "loggingContext": {
-                         "loggingDirectives": {
-                          "trackingParams": "CMABEP6YBBgAIhMI-cXP_pHVmAMVfsx7AB1JRDB_",
-                          "visibility": {
-                           "types": "12"
-                          }
-                         }
-                        },
+                        "loggingContext": {},
                         "commandContext": {
                          "onTap": {
                           "innertubeCommand": {
-                           "clickTrackingParams": "CMABEP6YBBgAIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
                            "commandMetadata": {
                             "webCommandMetadata": {
                              "sendPost": true
@@ -507,13 +460,11 @@
                             "signal": "CLIENT_SIGNAL",
                             "actions": [
                              {
-                              "clickTrackingParams": "CMABEP6YBBgAIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
                               "addToPlaylistCommand": {
                                "openMiniplayer": true,
                                "videoId": "bDCMDP-j0e8",
                                "listType": "PLAYLIST_EDIT_LIST_TYPE_QUEUE",
                                "onCreateListCommand": {
-                                "clickTrackingParams": "CMABEP6YBBgAIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
                                 "commandMetadata": {
                                  "webCommandMetadata": {
                                   "sendPost": true,
@@ -531,7 +482,6 @@
                                 "bDCMDP-j0e8"
                                ],
                                "videoCommand": {
-                                "clickTrackingParams": "CMABEP6YBBgAIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
                                 "commandMetadata": {
                                  "webCommandMetadata": {
                                   "url": "/watch?v=bDCMDP-j0e8",
@@ -568,18 +518,10 @@
                         ]
                        },
                        "rendererContext": {
-                        "loggingContext": {
-                         "loggingDirectives": {
-                          "trackingParams": "CL8BEJSsCRgBIhMI-cXP_pHVmAMVfsx7AB1JRDB_",
-                          "visibility": {
-                           "types": "12"
-                          }
-                         }
-                        },
+                        "loggingContext": {},
                         "commandContext": {
                          "onTap": {
                           "innertubeCommand": {
-                           "clickTrackingParams": "CL8BEJSsCRgBIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
                            "commandMetadata": {
                             "webCommandMetadata": {
                              "url": "https://accounts.google.com/ServiceLogin?service=youtube&uilel=3&passive=true&continue=https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26app%3Ddesktop%26hl%3Den&hl=en",
@@ -589,7 +531,6 @@
                            },
                            "signInEndpoint": {
                             "nextEndpoint": {
-                             "clickTrackingParams": "CL8BEJSsCRgBIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
                              "showSheetCommand": {
                               "panelLoadingStrategy": {
                                "requestTemplate": {
@@ -624,7 +565,6 @@
                         "commandContext": {
                          "onTap": {
                           "innertubeCommand": {
-                           "clickTrackingParams": "CL0BEPBbIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
                            "commandMetadata": {
                             "webCommandMetadata": {
                              "sendPost": true,
@@ -635,11 +575,9 @@
                             "serializedShareEntity": "CgtiRENNRFAtajBlOA%3D%3D",
                             "commands": [
                              {
-                              "clickTrackingParams": "CL0BEPBbIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
                               "openPopupAction": {
                                "popup": {
                                 "unifiedSharePanelRenderer": {
-                                 "trackingParams": "CL4BEI5iIhMI-cXP_pHVmAMVfsx7AB1JRDB_",
                                  "showLoadingSpinner": true
                                 }
                                },
@@ -666,7 +604,6 @@
             },
             "accessibilityText": "More actions",
             "style": "BUTTON_VIEW_MODEL_STYLE_MONO",
-            "trackingParams": "CL0BEPBbIhMI-cXP_pHVmAMVfsx7AB1JRDB_",
             "type": "BUTTON_VIEW_MODEL_TYPE_TEXT",
             "buttonSize": "BUTTON_VIEW_MODEL_SIZE_DEFAULT",
             "state": "BUTTON_VIEW_MODEL_STATE_ACTIVE"
@@ -677,21 +614,13 @@
         "contentId": "bDCMDP-j0e8",
         "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
         "rendererContext": {
-         "loggingContext": {
-          "loggingDirectives": {
-           "trackingParams": "CLwBENTEDBgBIhMI-cXP_pHVmAMVfsx7AB1JRDB_",
-           "visibility": {
-            "types": "12"
-           }
-          }
-         },
+         "loggingContext": {},
          "accessibilityContext": {
           "label": "Top Christmas Songs of All Time 2027🎄 Best Pop Christmas Hits 🎅🏼 Best Christmas Playlist 3 hours, 5 minutes"
          },
          "commandContext": {
           "onTap": {
            "innertubeCommand": {
-            "clickTrackingParams": "CLwBENTEDBgBIhMI-cXP_pHVmAMVfsx7AB1JRDB_MgdyZWxhdGVkSMS7ga29mI6GdZoBBQgBEPgdygEE0vVEpw==",
             "commandMetadata": {
              "webCommandMetadata": {
               "url": "/watch?v=bDCMDP-j0e8",
@@ -770,7 +699,6 @@
              "commandContext": {
               "onTap": {
                "innertubeCommand": {
-                "clickTrackingParams": "CLcBENTEDBgCIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
                 "commandMetadata": {
                  "webCommandMetadata": {
                   "url": "/@HighwayEchoes70s",
@@ -830,8 +758,7 @@
                {
                 "badgeViewModel": {
                  "badgeText": "New",
-                 "badgeStyle": "BADGE_DEFAULT",
-                 "trackingParams": "CLcBENTEDBgCIhMI-cXP_pHVmAMVfsx7AB1JRDB_"
+                 "badgeStyle": "BADGE_DEFAULT"
                 }
                }
               ]
@@ -845,7 +772,6 @@
             "iconName": "MORE_VERT",
             "onTap": {
              "innertubeCommand": {
-              "clickTrackingParams": "CLgBEPBbIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
               "showSheetCommand": {
                "panelLoadingStrategy": {
                 "inlineContent": {
@@ -868,18 +794,10 @@
                         ]
                        },
                        "rendererContext": {
-                        "loggingContext": {
-                         "loggingDirectives": {
-                          "trackingParams": "CLsBEP6YBBgAIhMI-cXP_pHVmAMVfsx7AB1JRDB_",
-                          "visibility": {
-                           "types": "12"
-                          }
-                         }
-                        },
+                        "loggingContext": {},
                         "commandContext": {
                          "onTap": {
                           "innertubeCommand": {
-                           "clickTrackingParams": "CLsBEP6YBBgAIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
                            "commandMetadata": {
                             "webCommandMetadata": {
                              "sendPost": true
@@ -889,13 +807,11 @@
                             "signal": "CLIENT_SIGNAL",
                             "actions": [
                              {
-                              "clickTrackingParams": "CLsBEP6YBBgAIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
                               "addToPlaylistCommand": {
                                "openMiniplayer": true,
                                "videoId": "7TnayC0imNQ",
                                "listType": "PLAYLIST_EDIT_LIST_TYPE_QUEUE",
                                "onCreateListCommand": {
-                                "clickTrackingParams": "CLsBEP6YBBgAIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
                                 "commandMetadata": {
                                  "webCommandMetadata": {
                                   "sendPost": true,
@@ -913,7 +829,6 @@
                                 "7TnayC0imNQ"
                                ],
                                "videoCommand": {
-                                "clickTrackingParams": "CLsBEP6YBBgAIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
                                 "commandMetadata": {
                                  "webCommandMetadata": {
                                   "url": "/watch?v=7TnayC0imNQ",
@@ -950,18 +865,10 @@
                         ]
                        },
                        "rendererContext": {
-                        "loggingContext": {
-                         "loggingDirectives": {
-                          "trackingParams": "CLoBEJSsCRgBIhMI-cXP_pHVmAMVfsx7AB1JRDB_",
-                          "visibility": {
-                           "types": "12"
-                          }
-                         }
-                        },
+                        "loggingContext": {},
                         "commandContext": {
                          "onTap": {
                           "innertubeCommand": {
-                           "clickTrackingParams": "CLoBEJSsCRgBIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
                            "commandMetadata": {
                             "webCommandMetadata": {
                              "url": "https://accounts.google.com/ServiceLogin?service=youtube&uilel=3&passive=true&continue=https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26app%3Ddesktop%26hl%3Den&hl=en",
@@ -971,7 +878,6 @@
                            },
                            "signInEndpoint": {
                             "nextEndpoint": {
-                             "clickTrackingParams": "CLoBEJSsCRgBIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
                              "showSheetCommand": {
                               "panelLoadingStrategy": {
                                "requestTemplate": {
@@ -1006,7 +912,6 @@
                         "commandContext": {
                          "onTap": {
                           "innertubeCommand": {
-                           "clickTrackingParams": "CLgBEPBbIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
                            "commandMetadata": {
                             "webCommandMetadata": {
                              "sendPost": true,
@@ -1017,11 +922,9 @@
                             "serializedShareEntity": "Cgs3VG5heUMwaW1OUQ%3D%3D",
                             "commands": [
                              {
-                              "clickTrackingParams": "CLgBEPBbIhMI-cXP_pHVmAMVfsx7AB1JRDB_ygEE0vVEpw==",
                               "openPopupAction": {
                                "popup": {
                                 "unifiedSharePanelRenderer": {
-                                 "trackingParams": "CLkBEI5iIhMI-cXP_pHVmAMVfsx7AB1JRDB_",
                                  "showLoadingSpinner": true
                                 }
                                },
@@ -1048,7 +951,6 @@
             },
             "accessibilityText": "More actions",
             "style": "BUTTON_VIEW_MODEL_STYLE_MONO",
-            "trackingParams": "CLgBEPBbIhMI-cXP_pHVmAMVfsx7AB1JRDB_",
             "type": "BUTTON_VIEW_MODEL_TYPE_TEXT",
             "buttonSize": "BUTTON_VIEW_MODEL_SIZE_DEFAULT",
             "state": "BUTTON_VIEW_MODEL_STATE_ACTIVE"
@@ -1059,21 +961,13 @@
         "contentId": "7TnayC0imNQ",
         "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
         "rendererContext": {
-         "loggingContext": {
-          "loggingDirectives": {
-           "trackingParams": "CLcBENTEDBgCIhMI-cXP_pHVmAMVfsx7AB1JRDB_",
-           "visibility": {
-            "types": "12"
-           }
-          }
-         },
+         "loggingContext": {},
          "accessibilityContext": {
           "label": "70s Road Trip Mix Golden Oldies and Greatest Hits Ultimate 70s Highway Classics 2026 Remastered 44 minutes"
          },
          "commandContext": {
           "onTap": {
            "innertubeCommand": {
-            "clickTrackingParams": "CLcBENTEDBgCIhMI-cXP_pHVmAMVfsx7AB1JRDB_MgdyZWxhdGVkSMS7ga29mI6GdZoBBQgBEPgdygEE0vVEpw==",
             "commandMetadata": {
              "webCommandMetadata": {
               "url": "/watch?v=7TnayC0imNQ&list=RD7TnayC0imNQ&start_radio=1&pp=oAcB",
@@ -1088,9 +982,7 @@
              "playerParams": "oAcB",
              "nofollow": true,
              "loggingContext": {
-              "vssLoggingContext": {
-               "serializedContextData": "Gg1SRDdUbmF5QzBpbU5R"
-              }
+              "vssLoggingContext": {}
              }
             }
            }
