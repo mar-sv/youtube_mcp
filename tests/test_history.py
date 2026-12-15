@@ -137,6 +137,57 @@ async def test_rewatch_alone_moves_the_video_to_the_top(
     ]
 
 
+async def test_rewatching_the_newest_entry_on_a_later_day_takes_the_new_day(
+    make_server: MakeServer, session: FakeSession, clock: FakeClock
+):
+    session.watch(
+        entry("aaaaaaaaaaa", "Talk alpha", watch_day=DAY1),
+        entry("bbbbbbbbbbb", "Talk beta", watch_day=DAY1),
+    )
+    async with Client(make_server()) as c:
+        await c.call_tool("refresh", {})
+        clock.advance(days=1)
+        session.watch(entry("aaaaaaaaaaa", "Talk alpha", watch_day=DAY2))
+        result = await c.call_tool("refresh", {})
+        found = await search(c, "talk")
+
+    assert result.structured_content == {
+        "watch_history_added": 0,
+        "watch_history_total": 2,
+        **NO_LIKES,
+    }
+    assert [(i["id"], i["watched_on"]) for i in found["items"]] == [
+        ("aaaaaaaaaaa", "2026-01-02"),
+        ("bbbbbbbbbbb", "2026-01-01"),
+    ]
+
+
+async def test_rewatching_in_the_stored_order_on_a_later_day_takes_the_new_days(
+    make_server: MakeServer, session: FakeSession, clock: FakeClock
+):
+    session.watch(
+        entry("aaaaaaaaaaa", "Talk alpha", watch_day=DAY1),
+        entry("bbbbbbbbbbb", "Talk beta", watch_day=DAY1),
+        entry("ccccccccccc", "Talk gamma", watch_day=DAY1),
+    )
+    async with Client(make_server()) as c:
+        await c.call_tool("refresh", {})
+        clock.advance(days=1)
+        # Watch B, then A: the order stays A, B, C.
+        session.watch(
+            entry("aaaaaaaaaaa", "Talk alpha", watch_day=DAY2),
+            entry("bbbbbbbbbbb", "Talk beta", watch_day=DAY2),
+        )
+        await c.call_tool("refresh", {})
+        found = await search(c, "talk")
+
+    assert [(i["id"], i["watched_on"]) for i in found["items"]] == [
+        ("aaaaaaaaaaa", "2026-01-02"),
+        ("bbbbbbbbbbb", "2026-01-02"),
+        ("ccccccccccc", "2026-01-01"),
+    ]
+
+
 async def test_empty_feed_with_stored_history_means_the_session_expired(
     make_server: MakeServer, session: FakeSession
 ):

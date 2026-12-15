@@ -113,7 +113,11 @@ def _decay(rank: int, half_life: int) -> float:
 
 
 def _counts(video: Watched | Liked) -> bool:
-    """Whether a stored video is a Taste signal for the profile: not a Short or Music play."""
+    """Whether a stored video is a Taste signal for the profile: not a Short or Music play.
+
+    Watch history entries carry the session's Short flag (it knows Shorts layouts that
+    have no /shorts/ link); Liked videos are stored without one, so the Short rule decides.
+    """
     short = (
         video.short if isinstance(video, Watched) else is_short(video.url, video.duration_seconds)
     )

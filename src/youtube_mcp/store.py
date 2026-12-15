@@ -9,6 +9,7 @@ import threading
 from collections.abc import Iterable, Sequence
 from datetime import date, datetime
 from pathlib import Path
+from typing import NamedTuple
 
 from pydantic import BaseModel
 
@@ -63,8 +64,14 @@ CREATE TABLE IF NOT EXISTS refreshes (
 """
 
 _WORD = re.compile(r"\w+")
-_WATCHED_COLUMNS = "id, title, channel, url, duration_seconds, watched_on, short"
 _WATCHED_KEYS = ("id", "title", "channel", "url", "duration_seconds", "watched_on", "short")
+"""The watch_history columns a Watched is read from, in that order."""
+
+
+class StoredWatch(NamedTuple):
+    seq: int
+    """Recency rank: higher is newer."""
+    watched_on: date | None
 
 
 class Watched(BaseModel):
@@ -140,13 +147,16 @@ class Store:
                 [(v.id, v.model_dump_json(), fetched_at.isoformat()) for v in videos],
             )
 
-    def watched_seq(self, video_id: str) -> int | None:
-        """Recency rank of a stored Watch history entry (higher is newer), or None."""
+    def stored_watch(self, video_id: str) -> StoredWatch | None:
+        """Recency rank and Watch day of a stored Watch history entry, or None."""
         with self._lock:
             row = self._db.execute(
-                "SELECT seq FROM watch_history WHERE id = ?", (video_id,)
+                "SELECT seq, watched_on FROM watch_history WHERE id = ?", (video_id,)
             ).fetchone()
-        return row[0] if row else None
+        if not row:
+            return None
+        seq, watched_on = row
+        return StoredWatch(seq, date.fromisoformat(watched_on) if watched_on else None)
 
     def record_watched(self, entries: Sequence[HistoryEntry], watched_at: datetime) -> int:
         """Put entries watched since the last refresh (newest first) above all stored ones.
@@ -208,8 +218,7 @@ class Store:
         match = " ".join(f'"{w}"*' for w in words)
         with self._lock:
             rows = self._db.execute(
-                "SELECT h.id, h.title, h.channel, h.url, h.duration_seconds, h.watched_on, "
-                "h.short "
+                f"SELECT {_columns('h.')} "
                 "FROM watch_history_fts f JOIN watch_history h ON h.seq = f.rowid "
                 "WHERE watch_history_fts MATCH ? ORDER BY f.rank, h.seq DESC LIMIT ?",
                 (match, limit),
@@ -272,7 +281,7 @@ class Store:
         """The whole stored Watch history, newest first."""
         with self._lock:
             rows = self._db.execute(
-                f"SELECT {_WATCHED_COLUMNS} FROM watch_history ORDER BY seq DESC"
+                f"SELECT {_columns()} FROM watch_history ORDER BY seq DESC"
             ).fetchall()
         return [_watched(row) for row in rows]
 
@@ -285,6 +294,10 @@ class Store:
             ).fetchall()
         keys = ("id", "title", "channel", "url", "duration_seconds")
         return [Liked.model_validate(dict(zip(keys, row, strict=True))) for row in rows]
+
+
+def _columns(prefix: str = "") -> str:
+    return ", ".join(prefix + k for k in _WATCHED_KEYS)
 
 
 def _watched(row: Sequence[object]) -> Watched:
