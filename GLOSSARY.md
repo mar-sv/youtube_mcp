@@ -8,6 +8,10 @@ Personal YouTube taste data, exposed to an LLM so it can suggest what to watch n
 The regular YouTube videos the user has watched. Excludes Music plays.
 _Avoid_: History, activity
 
+**Watch day**:
+The calendar day YouTube files a Watch history entry under. A video rewatched on a later day moves to that day.
+_Avoid_: Watch time, timestamp
+
 **Music play**:
 A play on YouTube Music. Not part of the Watch history.
 

@@ -14,21 +14,29 @@ file at `~/.youtube_mcp/youtube_mcp.db`.
 | `get_home_feed(include_seen=false, include_shorts=false, limit=10)` | Your YouTube home feed, top first. Seen videos and Shorts left out unless asked for. |
 | `get_video(id_or_url)` | Title, channel, tags, description, duration and URL for a video ID or watch / youtu.be / shorts URL. Cached locally. |
 | `search_history(query, limit=10)` | Keyword search over your Watch history (titles and channels), Shorts included. Works offline from the Store. |
+| `get_recent_watch_history(limit=10, offset=0, include_shorts=false)` | What you watched most recently, newest first, with each video's Watch day. One entry per video (its latest watch); Shorts hidden unless asked for; page back with `offset`. Works offline from the Store. |
 | `get_liked(limit=10)` | Your Liked videos, most recently liked first, Shorts left out. Works offline from the Store. |
 | `refresh()` | Fetch new Watch history entries and replace the stored Liked videos with the current ones now (videos no longer liked are dropped). Tools that read your Taste signals already do this when they are over an hour old. |
 
 Your Watch history, Liked videos, home feed and Up next all come from your logged-in YouTube
 session in Firefox (see `docs/adr/0001-firefox-cookies-as-history-source.md`). YouTube Music plays
 are left out of the Watch history. Video details and searches use the YouTube Data API.
+The Watch history is read from YouTube's internal history page (see
+`docs/adr/0002-watch-history-from-internal-browse-api.md`), in English and in your computer's
+current UTC offset, so Watch days are your local days.
 
 - **First refresh** imports all the Watch history and Liked videos YouTube shows. With years of
   history this can take minutes, and it runs inside whichever call triggers it (usually the first
   `get_taste_profile`), so consider calling `refresh` once right after setup.
+- **Upgrading** from a version that read the Watch history through yt-dlp: the first refresh
+  re-reads the whole Watch history once and repairs the stored copy (channels, Watch days, missing
+  Shorts, YouTube's order). Stored videos you since deleted on YouTube are kept, below the rest.
+  If it fails, the next refresh tries again.
 - **Later refreshes** stop after 20 videos in a row that are already stored (about one feed page),
   not at the first stored one: a rewatch puts an old video on top of the feed, above videos watched
   since the last refresh, and stopping there would lose them. Rewatched videos move to the top.
-- `watched_at` is when a refresh first saw the entry (or saw it rewatched); YouTube's feed carries
-  no watch time, so everything from the first import shares the import time.
+- `search_history` and `get_recent_watch_history` return `watched_on`, the **Watch day** of the latest watch (YouTube gives days, not
+  times), or null when unknown. The taste profile's `last_seen` per channel is its latest Watch day.
 - Each refresh replaces the stored Liked videos with the whole Liked videos feed, so unliked
   videos disappear.
 - If an automatic refresh fails (for example an expired session), tools serve stored data with a
@@ -39,6 +47,11 @@ are left out of the Watch history. Video details and searches use the YouTube Da
 - Incremental refresh stops after 20 consecutive already-stored entries. If, between two
   refreshes, you watch something new and then rewatch 20 or more stored videos, the new videos
   below them are missed.
+- A YouTube layout change makes the Watch history unreadable until youtube_mcp's parser is fixed:
+  `refresh` fails with a message, and the other tools serve stored data with a notice.
+- Watch days use your current whole-hour UTC offset; with a half-hour offset (e.g. India) they are
+  UTC days. Videos watched before a daylight-saving change can land on the neighbouring day.
+- Shorts from YouTube's Shorts shelf in the Watch history have no channel.
 - Live tests against YouTube are opt-in (`uv run pytest -m live`); the default suite runs offline.
 
 ## Setup
@@ -66,7 +79,7 @@ Needs [uv](https://docs.astral.sh/uv/). Clone the repo, then `uv sync`.
 
 If a tool says to "open Firefox and visit YouTube", the session has expired: open that profile,
 visit youtube.com (log in again if asked), then retry. Stored Watch history and Liked videos keep
-working meanwhile (`search_history`, `get_liked`, `get_taste_profile`); `get_home_feed` needs the
+working meanwhile (`search_history`, `get_recent_watch_history`, `get_liked`, `get_taste_profile`); `get_home_feed` needs the
 session, and `get_up_next` falls back to search.
 If it says it "could not read YouTube cookies", Firefox or the profile wasn't found: check
 `YOUTUBE_MCP_FIREFOX_PROFILE`.

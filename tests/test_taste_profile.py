@@ -1,5 +1,7 @@
 """Taste profile: get_taste_profile through the MCP interface."""
 
+from datetime import date
+
 from fastmcp import Client
 
 from tests.conftest import MakeServer
@@ -16,6 +18,7 @@ def short(id: str, channel: str, *, duration: int | None = 45, shorts_url: bool 
         url=url,
         duration_seconds=duration,
         music_play=False,
+        short=True,
     )
 
 
@@ -29,23 +32,27 @@ async def test_ranks_channels_by_how_much_they_are_watched_with_counts_and_last_
     make_server: MakeServer, session: FakeSession, clock: FakeClock
 ):
     session.watch(
-        entry("aaaaaaaaaa1", "Async in depth", "No Boilerplate"),
-        entry("aaaaaaaaaa2", "Traits explained", "No Boilerplate"),
-        entry("bbbbbbbbbb1", "Bread basics", "Joshua Weissman"),
+        entry("aaaaaaaaaa1", "Async in depth", "No Boilerplate", watch_day=date(2025, 12, 30)),
+        entry("aaaaaaaaaa2", "Traits explained", "No Boilerplate", watch_day=date(2025, 12, 29)),
+        entry("bbbbbbbbbb1", "Bread basics", "Joshua Weissman", watch_day=date(2025, 11, 3)),
+        entry("bbbbbbbbbb2", "Bagels", "Joshua Weissman"),
+        entry("ccccccccccc", "Unknown day", "Day Unknown"),
     )
     async with Client(make_server()) as c:
         await c.call_tool("refresh", {})
-        clock.advance(minutes=10)
-        session.watch(entry("aaaaaaaaaa3", "Macros explained", "No Boilerplate"))
+        clock.advance(days=1)
+        session.watch(
+            entry("aaaaaaaaaa3", "Macros explained", "No Boilerplate", watch_day=date(2026, 1, 2))
+        )
         await c.call_tool("refresh", {})
         found = await profile(c)
 
     assert [(ch["channel"], ch["watched"], ch["liked"]) for ch in found["channels"]] == [
         ("No Boilerplate", 3, 0),
-        ("Joshua Weissman", 1, 0),
+        ("Joshua Weissman", 2, 0),
+        ("Day Unknown", 1, 0),
     ]
-    assert found["channels"][0]["last_seen"] == "2026-01-01T00:10:00Z"
-    assert found["channels"][1]["last_seen"] == "2026-01-01T00:00:00Z"
+    assert [ch["last_seen"] for ch in found["channels"]] == ["2026-01-02", "2025-11-03", None]
     assert found["notice"] is None
 
 
@@ -77,7 +84,7 @@ async def test_a_liked_video_counts_more_than_plain_watches(
             "channel": "Often Watched",
             "watched": 2,
             "liked": 0,
-            "last_seen": "2026-01-01T00:00:00Z",
+            "last_seen": None,
         },
     ]
 
@@ -85,6 +92,7 @@ async def test_a_liked_video_counts_more_than_plain_watches(
 async def test_shorts_and_music_plays_do_not_count(make_server: MakeServer, session: FakeSession):
     session.watch(
         entry("aaaaaaaaaa1", "A long video", "Long Form"),
+        entry("sssssssss00", "Flagged Short", "Shorty", short=True),
         short("sssssssss01", "Shorty"),
         short("sssssssss02", "Shorty", duration=None, shorts_url=True),
         entry("mmmmmmmmm01", "A song", "Singer - Topic", music_play=True),

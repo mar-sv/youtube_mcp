@@ -4,7 +4,7 @@ import logging
 import threading
 from collections.abc import Callable
 from contextlib import closing
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from itertools import islice
 from typing import Annotated
 
@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from youtube_mcp.data_api import SEARCH_MAX_RESULTS, DataApi, DataApiError, VideoDetails
 from youtube_mcp.session import HistoryEntry, SessionExpired, SessionUnavailable, YouTubeSession
 from youtube_mcp.shorts import is_short
-from youtube_mcp.store import Store
+from youtube_mcp.store import Store, StoredWatch
 from youtube_mcp.taste import TasteProfile, taste_profile
 from youtube_mcp.video_ids import parse_video_id
 
@@ -80,17 +80,37 @@ class HistoryItem(BaseModel):
     title: str
     channel: str
     url: str
-    watched_at: datetime = Field(
-        description=(
-            "Approximate time of the latest watch: when a refresh found it newly watched or "
-            "rewatched. Entries from the first import carry the import time."
-        )
+    watched_on: date | None = Field(
+        description="The Watch day of the latest watch (local calendar day); null if unknown."
     )
 
 
 class HistorySearch(BaseModel):
     items: list[HistoryItem]
     hint: str | None = Field(None, description="Set when more matches exist than were returned.")
+    notice: str | None = Field(
+        None,
+        description=(
+            "Set when the Taste signals (Watch history and Liked videos) could not be refreshed; "
+            "data may be stale."
+        ),
+    )
+
+
+class RecentItem(BaseModel):
+    id: str
+    title: str
+    channel: str
+    duration_seconds: int | None = Field(description="None when unknown, e.g. live streams.")
+    url: str
+    watched_on: date | None = Field(
+        description="The Watch day of the latest watch (local calendar day); null if unknown."
+    )
+
+
+class RecentList(BaseModel):
+    items: list[RecentItem]
+    hint: str | None = Field(None, description="Set when older entries exist past this page.")
     notice: str | None = Field(
         None,
         description=(
@@ -138,11 +158,13 @@ def create_server(
     def refresh_history() -> int:
         """Import Watch history entries watched since the last refresh; return how many are new.
 
-        The first refresh reads the whole feed; later ones stop after STOP_AFTER_STORED
-        consecutive stored entries. Rewatched videos move to the top. Raises
-        SessionUnavailable.
+        Until the one-time backfill has succeeded, reads the whole feed and rebuilds the
+        stored Watch history from it. After that, stops after STOP_AFTER_STORED consecutive
+        stored entries; rewatched videos move to the top. Raises SessionUnavailable, leaving
+        the stored data untouched.
         """
-        feed: list[tuple[HistoryEntry, int | None]] = []  # entry, stored seq
+        backfill = not store.watch_history_backfilled()
+        feed: list[tuple[HistoryEntry, StoredWatch | None]] = []
         ids: set[str] = set()
         stored_run = 0
         read_any = False
@@ -151,16 +173,19 @@ def create_server(
             if entry.music_play or entry.id in ids:
                 continue
             ids.add(entry.id)
-            seq = store.watched_seq(entry.id)
-            feed.append((entry, seq))
-            stored_run = stored_run + 1 if seq is not None else 0
-            if stored_run >= STOP_AFTER_STORED:
+            stored = store.stored_watch(entry.id)
+            feed.append((entry, stored))
+            stored_run = stored_run + 1 if stored is not None else 0
+            if not backfill and stored_run >= STOP_AFTER_STORED:
                 break
         if not read_any and store.count_watched():
             # The feed is never empty once something was watched: the session is logged out.
             raise SessionExpired()
         now = clock()
-        added = store.record_watched(_watched_since_last_refresh(feed), watched_at=now)
+        if backfill:
+            added = store.backfill_watched([e for e, _ in feed], watched_at=now)
+        else:
+            added = store.record_watched(_watched_since_last_refresh(feed), watched_at=now)
         store.set_last_refresh(WATCH_HISTORY_SOURCE, now)
         return added
 
@@ -529,7 +554,7 @@ def create_server(
         found = store.search_watched(query, limit + 1)
         items = [
             HistoryItem(
-                id=w.id, title=w.title, channel=w.channel, url=w.url, watched_at=w.watched_at
+                id=w.id, title=w.title, channel=w.channel, url=w.url, watched_on=w.watched_on
             )
             for w in found[:limit]
         ]
@@ -539,6 +564,48 @@ def create_server(
             else None
         )
         return HistorySearch(items=items, hint=hint, notice=notice)
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Get recent Watch history",
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=False,
+        )
+    )
+    def get_recent_watch_history(
+        limit: Annotated[int, Field(description="Most entries to return.", ge=1, le=50)] = 10,
+        offset: Annotated[
+            int, Field(description="Skip this many of the newest entries, to page back.", ge=0)
+        ] = 0,
+        include_shorts: Annotated[bool, Field(description="Also list Shorts.")] = False,
+    ) -> RecentList:
+        """List what the user watched most recently on YouTube (the Watch history), newest
+        first, with each entry's Watch day.
+
+        Shows the latest watch of each video once; Music plays are not in the Watch history.
+        Shorts are hidden unless include_shorts is true. Page back with offset.
+        """
+        notice = refresh_if_stale()
+        found = store.recent_watched(limit + 1, offset, include_shorts=include_shorts)
+        items = [
+            RecentItem(
+                id=w.id,
+                title=w.title,
+                channel=w.channel,
+                duration_seconds=w.duration_seconds,
+                url=w.url,
+                watched_on=w.watched_on,
+            )
+            for w in found[:limit]
+        ]
+        hint = (
+            f"Older entries exist; call again with offset={offset + limit} for the next page."
+            if len(found) > limit
+            else None
+        )
+        return RecentList(items=items, hint=hint, notice=notice)
 
     @mcp.tool(
         annotations=ToolAnnotations(
@@ -602,17 +669,30 @@ def _require_video_id(id_or_url: str) -> str:
 
 
 def _watched_since_last_refresh(
-    feed: list[tuple[HistoryEntry, int | None]],
+    feed: list[tuple[HistoryEntry, StoredWatch | None]],
 ) -> list[HistoryEntry]:
     """The top of the feed (newest first) that was watched since the last refresh.
 
-    That is everything down to the lowest entry that is new, or stored but moved above an
-    entry it used to be older than (a rewatch). Stored entries below it are untouched.
+    That is everything down to the lowest entry that is new, or stored but rewatched:
+    moved above an entry it used to be older than, or filed under a later Watch day than
+    the stored one. Stored entries below it are untouched.
     """
     newest_below = -1
     for i in range(len(feed) - 1, -1, -1):
-        seq = feed[i][1]
-        if seq is None or seq < newest_below:
+        entry, stored = feed[i]
+        if stored is None or stored.seq < newest_below or _later_day(entry, stored):
             return [e for e, _ in feed[: i + 1]]
-        newest_below = max(newest_below, seq)
+        newest_below = max(newest_below, stored.seq)
     return []
+
+
+def _later_day(entry: HistoryEntry, stored: StoredWatch) -> bool:
+    """Whether the feed files a stored entry under a later Watch day than the stored one.
+
+    A stored entry with no Watch day counts as later when the feed gives one, so it takes
+    the day (once). Every legacy entry lacks one, so this would re-record up to
+    STOP_AFTER_STORED of them per refresh; the one-time backfill runs first and fills them
+    all, leaving only entries under an unparsed day header without a day.
+    """
+    day, stored_day = entry.watch_day, stored.watched_on
+    return day is not None and (stored_day is None or day > stored_day)

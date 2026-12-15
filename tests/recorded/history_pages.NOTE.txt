@@ -1,0 +1,26 @@
+history_page1.json and history_page2.json are CAPTURED, then TRIMMED and
+ANONYMISED. history_logged_out.json is CAPTURED, then TRIMMED.
+
+All three are real answers of YouTube's internal `browse` endpoint, called through
+yt-dlp's Youtube extractor `_call_api` with cookies from a Firefox profile
+(Dec 15 2026, local time UTC+1):
+- history_page1.json: {"browseId": "FEhistory"}, logged in.
+- history_page2.json: {"continuation": <page 1's token>}, logged in.
+- history_logged_out.json: {"browseId": "FEhistory"} while the login had lapsed.
+
+Trimming kept the layout the parser reads and dropped the rest: tracking params,
+menus, hover buttons, avatars, accessibility labels, player params, the topbar
+and responseContext (except loggedOut). Page 1 keeps the sections Today (a
+LOCKUP_CONTENT_TYPE_SHORT lockup), Yesterday (a Shorts shelf item, a video lockup,
+a Short lockup), Sunday and Dec 8; page 2 keeps Dec 7 and Dec 6 (a Shorts shelf
+item and a video). Page 2's own continuation item was removed, so it is the last
+page; page 1's token was replaced with HISTORY_PAGE_2_TOKEN.
+
+Anonymising (the repo is public): every video was swapped for a well-known
+public one or a synthetic Sh0rtVid00N ID: ID, title, channel, view counts and
+duration badge rewritten; `&t=` and `&pp=` URL params removed. The second Dec 8
+video was rewritten as a Music play (Bohemian Rhapsody, "Queen - Topic") to cover
+that rule; the real page had none.
+
+The opt-in live tests in tests/live/test_session_live.py read the real history
+and check channels, Watch days and the requested timezone.

@@ -80,6 +80,7 @@ def test_stdout_is_pure_json_rpc_and_lists_tools(tmp_path: Path):
     assert {t["name"] for t in tools} == {
         "get_home_feed",
         "get_liked",
+        "get_recent_watch_history",
         "get_taste_profile",
         "get_up_next",
         "get_video",

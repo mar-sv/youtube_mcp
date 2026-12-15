@@ -3,6 +3,7 @@ adapter driving a fake yt-dlp that replays recorded feed entries."""
 
 import json
 from collections.abc import Iterable, Iterator
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -22,22 +23,21 @@ INVALID_COOKIES = (
     "been rotated in the browser as a security measure."
 )
 
-HISTORY_PAGE = "https://www.youtube.com/feed/history"
 LIKED_PAGE = "https://www.youtube.com/playlist?list=LL"
 HOME_PAGE = "https://www.youtube.com/feed/recommended"
 
 
 class FakeYtDlp:
-    """Stands in for yt_dlp.YoutubeDL: ':ythis', ':ytfav' and ':ytrec' resolve to their feed
-    pages, whose entries (`entries`, `liked` and `home`) are replayed lazily, and the Youtube
-    extractor answers internal API calls with `api_response`. Optionally raises, logs a
+    """Stands in for yt_dlp.YoutubeDL: ':ytfav' and ':ytrec' resolve to their feed
+    pages, whose entries (`liked` and `home`) are replayed lazily, and the Youtube
+    extractor answers internal API calls: `browse` by browseId or continuation token (by
+    default the recorded Watch history pages), others with `api_response`. Optionally raises, logs a
     warning while paging or calling the API, or has cookies without a login
     (`authenticated=False`). `cookie_error` is raised where yt-dlp loads the cookies: when
     extracting a feed, or when initializing an extractor."""
 
     def __init__(
         self,
-        entries: Iterable[dict[str, Any]] = (),
         error: Exception | None = None,
         warning: str | None = None,
         liked: Iterable[dict[str, Any]] = (),
@@ -45,10 +45,13 @@ class FakeYtDlp:
         authenticated: bool = True,
         api_response: Any = None,
         cookie_error: Exception | None = None,
+        browse: dict[str, Any] | None = None,
     ):
-        self.pages = {HISTORY_PAGE: list(entries), LIKED_PAGE: list(liked), HOME_PAGE: list(home)}
+        self.pages = {LIKED_PAGE: list(liked), HOME_PAGE: list(home)}
         self.api_response = api_response
+        self.browse = recorded_history_pages() if browse is None else browse
         self.api_calls: list[tuple[str, dict[str, Any]]] = []
+        self.api_contexts: list[dict[str, Any] | None] = []
         self.error = error
         self.cookie_error = cookie_error
         self.warning = warning
@@ -75,8 +78,6 @@ class FakeYtDlp:
             raise self.cookie_error
         if self.error:
             raise self.error
-        if url == ":ythis":
-            return {"_type": "url", "url": HISTORY_PAGE}
         if url == ":ytfav":
             return {"_type": "url", "url": LIKED_PAGE, "ie_key": "YoutubeTab"}
         if url == ":ytrec":
@@ -108,16 +109,26 @@ class FakeExtractor:
             raise self.ydl.cookie_error
         self.initialized = True
 
-    def _call_api(self, ep: str, query: dict[str, Any], video_id: str) -> Any:
+    def _call_api(
+        self, ep: str, query: dict[str, Any], video_id: str, context: dict[str, Any] | None = None
+    ) -> Any:
         assert self.ie_key == "Youtube"
         # yt-dlp only notices rotated cookies (the INVALID_COOKIES warning) once initialized.
         assert self.initialized, "yt-dlp extractors must be initialize()d before use"
         self.ydl.api_calls.append((ep, query))
+        self.ydl.api_contexts.append(context)
         if self.ydl.error:
             raise self.ydl.error
         if self.ydl.warning:
             self.ydl.params["logger"].warning(self.ydl.warning)
+        if ep == "browse":
+            return self.ydl.browse.get(query.get("continuation") or query["browseId"])
         return self.ydl.api_response
+
+    def _extract_context(self) -> dict[str, Any]:
+        """yt-dlp's default context, which forces English and UTC."""
+        return {"client": {"clientName": "WEB", "hl": "en", "timeZone": "UTC",
+                           "utcOffsetMinutes": 0}}  # fmt: skip
 
 
 def cookie_load_failure() -> DownloadError:
@@ -136,13 +147,25 @@ def cookie_load_failure() -> DownloadError:
         )
 
 
-def recorded(name: str) -> list[dict[str, Any]]:
+def recorded(name: str) -> Any:
     return json.loads((RECORDED / name).read_text(encoding="utf-8"))
 
 
+PAGE_2_TOKEN = "HISTORY_PAGE_2_TOKEN"
+
+
+def recorded_history_pages() -> dict[str, Any]:
+    """The FEhistory first page and its continuation: see recorded/history_pages.NOTE.txt."""
+    return {
+        "FEhistory": recorded("history_page1.json"),
+        PAGE_2_TOKEN: recorded("history_page2.json"),
+    }
+
+
 async def test_imports_recorded_history_feed(make_server: MakeServer):
-    ytdlp = FakeYtDlp(recorded("history_entries.json"))
-    session = FirefoxSession(ydl_class=ytdlp)
+    ytdlp = FakeYtDlp()
+    now = datetime(2026, 12, 15, 15, 30, tzinfo=timezone(timedelta(hours=1)))  # captured
+    session = FirefoxSession(ydl_class=ytdlp, now=lambda: now)
 
     async with Client(make_server(session_=session)) as c:
         result = await c.call_tool("refresh", {})
@@ -150,12 +173,13 @@ async def test_imports_recorded_history_feed(make_server: MakeServer):
         short = await c.call_tool("search_history", {"query": "shortest"})
         music = await c.call_tool("search_history", {"query": "bohemian"})
 
-    assert ytdlp.urls == [":ythis", HISTORY_PAGE, ":ytfav", LIKED_PAGE]
+    assert [ep for ep, _ in ytdlp.api_calls] == ["browse", "browse"]
+    assert ytdlp.urls == [":ytfav", LIKED_PAGE]
     assert ytdlp.params["cookiesfrombrowser"] == ("firefox",)
     assert ytdlp.params["quiet"] is True
     assert result.structured_content == {
-        "watch_history_added": 3,
-        "watch_history_total": 3,
+        "watch_history_added": 9,  # 10 entries, less the Music play
+        "watch_history_total": 9,
         "liked_added": 0,
         "liked_removed": 0,
         "liked_total": 0,
@@ -167,13 +191,20 @@ async def test_imports_recorded_history_feed(make_server: MakeServer):
             "title": "Crust of Rust: async/await",
             "channel": "Jon Gjengset",
             "url": "https://www.youtube.com/watch?v=8KkKuTCFvzI",
-            "watched_at": "2026-01-01T00:00:00Z",
-        }
+            "watched_on": "2026-12-14",
+        },
+        {
+            "id": "rQ55cwW6Kds",
+            "title": "Rust for Rustaceans: interior mutability",
+            "channel": "Jon Gjengset",
+            "url": "https://www.youtube.com/watch?v=rQ55cwW6Kds",
+            "watched_on": "2026-12-08",
+        },
     ]
     assert short.structured_content is not None
     (item,) = short.structured_content["items"]
     assert item["url"] == "https://www.youtube.com/shorts/tPEE9ZwTmy0"
-    assert item["channel"] == ""
+    assert item["channel"] == "Shortest Channel"
     assert music.structured_content is not None
     assert music.structured_content["items"] == []
 
@@ -185,8 +216,8 @@ async def test_imports_recorded_liked_videos_feed(make_server: MakeServer):
         result = await c.call_tool("refresh", {})
         liked = await c.call_tool("get_liked", {})
 
-    assert ytdlp.urls[2:] == [":ytfav", LIKED_PAGE]
-    assert ytdlp.ie_keys[3] == "YoutubeTab"
+    assert ytdlp.urls == [":ytfav", LIKED_PAGE]
+    assert ytdlp.ie_keys[1] == "YoutubeTab"
     assert result.structured_content is not None
     assert result.structured_content["liked_added"] == 3
     assert liked.structured_content is not None
@@ -287,14 +318,14 @@ async def test_liked_feed_login_required_becomes_open_firefox_hint(make_server: 
                 raise error
             return super().extract_info(url, download, process, ie_key)
 
-    ytdlp = LikedFails(recorded("history_entries.json"))
+    ytdlp = LikedFails()
     async with Client(make_server(session_=FirefoxSession(ydl_class=ytdlp))) as c:
         with pytest.raises(ToolError, match="open Firefox and visit YouTube"):
             await c.call_tool("refresh", {})
 
 
 async def test_cookies_rejected_by_youtube_become_open_firefox_hint(make_server: MakeServer):
-    ytdlp = FakeYtDlp(recorded("history_entries.json"), warning=INVALID_COOKIES)
+    ytdlp = FakeYtDlp(warning=INVALID_COOKIES)
 
     async with Client(make_server(session_=FirefoxSession(ydl_class=ytdlp))) as c:
         with pytest.raises(ToolError, match="open Firefox and visit YouTube"):

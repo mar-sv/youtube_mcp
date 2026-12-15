@@ -1,7 +1,7 @@
 """Fakes for the external adapters, used by tests through the MCP interface."""
 
 from collections.abc import Generator, Iterable, Iterator
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 from youtube_mcp.data_api import DataApiError, VideoDetails
 from youtube_mcp.session import HistoryEntry, SessionExpired, UpNextEntry, UpNextUnavailable
@@ -45,6 +45,8 @@ class FakeSession:
         self.liked = list(liked)
         self.home: list[HistoryEntry] = []
         self.expired = False
+        self.history_fails_after: int | None = None
+        """When set, reading the Watch history raises SessionExpired after this many entries."""
         self.up_next_lists: dict[str, list[UpNextEntry]] = {}
         """Up next per video ID; a video missing here has no readable Up next, as with the
         real adapter (UpNextUnavailable)."""
@@ -66,7 +68,9 @@ class FakeSession:
         self.history_reads += 1
         if self.expired:
             raise SessionExpired()
-        for entry in self.history:
+        for n, entry in enumerate(self.history):
+            if n == self.history_fails_after:
+                raise SessionExpired()
             self.entries_read += 1
             yield entry
 
@@ -104,15 +108,24 @@ class FakeClock:
 
 
 def entry(
-    id: str, title: str, channel: str = "Some Channel", *, music_play: bool = False
+    id: str,
+    title: str,
+    channel: str = "Some Channel",
+    *,
+    music_play: bool = False,
+    watch_day: date | None = None,
+    short: bool = False,
 ) -> HistoryEntry:
+    """A feed entry. A `short` one is linked as /shorts/ and lasts 30 seconds."""
     return HistoryEntry(
         id=id,
         title=title,
         channel=channel,
-        url=f"https://www.youtube.com/watch?v={id}",
-        duration_seconds=600,
+        url=f"https://www.youtube.com/{'shorts/' if short else 'watch?v='}{id}",
+        duration_seconds=30 if short else 600,
         music_play=music_play,
+        watch_day=watch_day,
+        short=short,
     )
 
 

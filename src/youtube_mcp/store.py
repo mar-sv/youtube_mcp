@@ -7,8 +7,9 @@ import re
 import sqlite3
 import threading
 from collections.abc import Iterable, Sequence
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
+from typing import NamedTuple
 
 from pydantic import BaseModel
 
@@ -23,6 +24,8 @@ CREATE TABLE IF NOT EXISTS video_details (
     fetched_at TEXT NOT NULL
 );
 -- seq grows with recency: newest Watch history entry has the highest seq.
+-- watched_at: when a refresh stored the latest watch (internal only).
+-- watched_on: the Watch day of the latest watch, ISO date, or NULL when unknown.
 CREATE TABLE IF NOT EXISTS watch_history (
     seq INTEGER PRIMARY KEY,
     id TEXT NOT NULL UNIQUE,
@@ -30,7 +33,9 @@ CREATE TABLE IF NOT EXISTS watch_history (
     channel TEXT NOT NULL,
     url TEXT NOT NULL,
     duration_seconds INTEGER,
-    watched_at TEXT NOT NULL
+    watched_at TEXT NOT NULL,
+    watched_on TEXT,
+    short INTEGER NOT NULL DEFAULT 0
 );
 CREATE VIRTUAL TABLE IF NOT EXISTS watch_history_fts USING fts5(
     title, channel, content='watch_history', content_rowid='seq'
@@ -56,9 +61,23 @@ CREATE TABLE IF NOT EXISTS refreshes (
     source TEXT PRIMARY KEY,
     refreshed_at TEXT NOT NULL
 );
+-- One-off facts about the Store, e.g. that the Watch history backfill is done.
+CREATE TABLE IF NOT EXISTS marks (
+    name TEXT PRIMARY KEY
+);
 """
 
+_BACKFILLED = "watch_history_backfilled"
+"""Mark: the Watch history was rebuilt from a whole read of the raw (FEhistory) source."""
 _WORD = re.compile(r"\w+")
+_WATCHED_KEYS = ("id", "title", "channel", "url", "duration_seconds", "watched_on", "short")
+"""The watch_history columns a Watched is read from, in that order."""
+
+
+class StoredWatch(NamedTuple):
+    seq: int
+    """Recency rank: higher is newer."""
+    watched_on: date | None
 
 
 class Watched(BaseModel):
@@ -69,7 +88,9 @@ class Watched(BaseModel):
     channel: str
     url: str
     duration_seconds: int | None
-    watched_at: datetime
+    watched_on: date | None
+    """The Watch day of the latest watch; None when unknown."""
+    short: bool
 
 
 class Liked(BaseModel):
@@ -94,6 +115,23 @@ class Store:
         self._db = sqlite3.connect(path, check_same_thread=False)
         with self._lock, self._db:
             self._db.executescript(_SCHEMA)
+            self._migrate()
+
+    def _migrate(self) -> None:
+        """Bring a Store created by an earlier version up to the current schema."""
+        columns = {row[1] for row in self._db.execute("PRAGMA table_info(watch_history)")}
+        if "watched_on" not in columns:
+            self._db.execute("ALTER TABLE watch_history ADD COLUMN watched_on TEXT")
+        if "short" not in columns:
+            self._db.execute(
+                "ALTER TABLE watch_history ADD COLUMN short INTEGER NOT NULL DEFAULT 0"
+            )
+            # Same rule as `shorts.is_short`, in SQL.
+            self._db.execute(
+                "UPDATE watch_history SET short = 1 WHERE instr(url, ?) > 0 "
+                "OR coalesce(duration_seconds > 0 AND duration_seconds <= ?, 0)",
+                (SHORTS_PATH, SHORT_MAX_SECONDS),
+            )
 
     def cached_videos(self, ids: Iterable[str]) -> dict[str, VideoDetails]:
         """Cached details for those of `ids` that are in the cache."""
@@ -115,22 +153,34 @@ class Store:
                 [(v.id, v.model_dump_json(), fetched_at.isoformat()) for v in videos],
             )
 
-    def watched_seq(self, video_id: str) -> int | None:
-        """Recency rank of a stored Watch history entry (higher is newer), or None."""
+    def stored_watch(self, video_id: str) -> StoredWatch | None:
+        """Recency rank and Watch day of a stored Watch history entry, or None."""
         with self._lock:
             row = self._db.execute(
-                "SELECT seq FROM watch_history WHERE id = ?", (video_id,)
+                "SELECT seq, watched_on FROM watch_history WHERE id = ?", (video_id,)
             ).fetchone()
-        return row[0] if row else None
+        if not row:
+            return None
+        seq, watched_on = row
+        return StoredWatch(seq, date.fromisoformat(watched_on) if watched_on else None)
 
     def record_watched(self, entries: Sequence[HistoryEntry], watched_at: datetime) -> int:
         """Put entries watched since the last refresh (newest first) above all stored ones.
 
-        New entries are added; stored ones (rewatches) move to the top with the new
-        `watched_at`. Returns how many were new.
+        New entries are added; stored ones (rewatches) move to the top and take the new
+        Watch day. Returns how many were new.
         """
         rows = [
-            (e.id, e.title, e.channel, e.url, e.duration_seconds, watched_at.isoformat())
+            (
+                e.id,
+                e.title,
+                e.channel,
+                e.url,
+                e.duration_seconds,
+                watched_at.isoformat(),
+                e.watch_day.isoformat() if e.watch_day else None,
+                e.short,
+            )
             for e in reversed(entries)
         ]
         with self._lock, self._db:
@@ -139,13 +189,61 @@ class Store:
                 self._db.execute("DELETE FROM watch_history WHERE id = ?", (row[0],))
                 self._db.execute(
                     "INSERT INTO watch_history "
-                    "(seq, id, title, channel, url, duration_seconds, watched_at) "
+                    "(seq, id, title, channel, url, duration_seconds, watched_at, watched_on, "
+                    "short) "
                     "VALUES ((SELECT coalesce(max(seq), 0) + 1 FROM watch_history), "
-                    "?, ?, ?, ?, ?, ?)",
+                    "?, ?, ?, ?, ?, ?, ?, ?)",
                     row,
                 )
             (after,) = self._db.execute("SELECT count(*) FROM watch_history").fetchone()
         return after - before
+
+    def watch_history_backfilled(self) -> bool:
+        """Whether the Watch history was rebuilt from a whole read of the current source."""
+        with self._lock:
+            row = self._db.execute("SELECT 1 FROM marks WHERE name = ?", (_BACKFILLED,)).fetchone()
+        return row is not None
+
+    def backfill_watched(self, entries: Sequence[HistoryEntry], watched_at: datetime) -> int:
+        """Rebuild the Watch history from the whole feed (newest first, no duplicate IDs)
+        and mark it backfilled, in one transaction.
+
+        Feed entries take the feed's order, channel, duration, Watch day and Short flag.
+        Stored entries missing from the feed (deleted on YouTube) are kept below every feed
+        entry, in their existing relative order. Returns how many feed entries were new.
+        """
+        feed_ids = {e.id for e in entries}
+        new_rows = [
+            (
+                e.id,
+                e.title,
+                e.channel,
+                e.url,
+                e.duration_seconds,
+                e.watch_day.isoformat() if e.watch_day else None,
+                e.short,
+            )
+            for e in reversed(entries)
+        ]
+        with self._lock, self._db:
+            old = self._db.execute(
+                "SELECT id, title, channel, url, duration_seconds, watched_at, watched_on, short "
+                "FROM watch_history ORDER BY seq"
+            ).fetchall()
+            old_watched_at = {row[0]: row[5] for row in old}
+            kept = [row for row in old if row[0] not in feed_ids]
+            rows = kept + [
+                (*r[:5], old_watched_at.get(r[0], watched_at.isoformat()), *r[5:]) for r in new_rows
+            ]
+            self._db.execute("DELETE FROM watch_history")
+            self._db.executemany(
+                "INSERT INTO watch_history "
+                "(seq, id, title, channel, url, duration_seconds, watched_at, watched_on, short) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [(seq, *row) for seq, row in enumerate(rows, start=1)],
+            )
+            self._db.execute("INSERT OR IGNORE INTO marks (name) VALUES (?)", (_BACKFILLED,))
+        return len(feed_ids - old_watched_at.keys())
 
     def watched_ids(self, ids: Iterable[str]) -> set[str]:
         """Those of `ids` that are in the Watch history (Seen videos)."""
@@ -173,13 +271,23 @@ class Store:
         match = " ".join(f'"{w}"*' for w in words)
         with self._lock:
             rows = self._db.execute(
-                "SELECT h.id, h.title, h.channel, h.url, h.duration_seconds, h.watched_at "
+                f"SELECT {_columns('h.')} "
                 "FROM watch_history_fts f JOIN watch_history h ON h.seq = f.rowid "
                 "WHERE watch_history_fts MATCH ? ORDER BY f.rank, h.seq DESC LIMIT ?",
                 (match, limit),
             ).fetchall()
-        keys = ("id", "title", "channel", "url", "duration_seconds", "watched_at")
-        return [Watched.model_validate(dict(zip(keys, row, strict=True))) for row in rows]
+        return [_watched(row) for row in rows]
+
+    def recent_watched(self, limit: int, offset: int, *, include_shorts: bool) -> list[Watched]:
+        """Up to `limit` Watch history entries, newest first, skipping the newest `offset`.
+        Shorts are left out (and not counted) unless `include_shorts`."""
+        where = "" if include_shorts else "WHERE NOT short "
+        with self._lock:
+            rows = self._db.execute(
+                f"SELECT {_columns()} FROM watch_history {where}ORDER BY seq DESC LIMIT ? OFFSET ?",
+                (limit, offset),
+            ).fetchall()
+        return [_watched(row) for row in rows]
 
     def replace_liked(self, entries: Sequence[HistoryEntry]) -> tuple[int, int]:
         """Make the stored Liked videos exactly `entries` (the whole feed, newest first,
@@ -237,11 +345,9 @@ class Store:
         """The whole stored Watch history, newest first."""
         with self._lock:
             rows = self._db.execute(
-                "SELECT id, title, channel, url, duration_seconds, watched_at "
-                "FROM watch_history ORDER BY seq DESC"
+                f"SELECT {_columns()} FROM watch_history ORDER BY seq DESC"
             ).fetchall()
-        keys = ("id", "title", "channel", "url", "duration_seconds", "watched_at")
-        return [Watched.model_validate(dict(zip(keys, row, strict=True))) for row in rows]
+        return [_watched(row) for row in rows]
 
     def all_liked(self) -> list[Liked]:
         """All stored Liked videos, most recently liked first."""
@@ -252,3 +358,11 @@ class Store:
             ).fetchall()
         keys = ("id", "title", "channel", "url", "duration_seconds")
         return [Liked.model_validate(dict(zip(keys, row, strict=True))) for row in rows]
+
+
+def _columns(prefix: str = "") -> str:
+    return ", ".join(prefix + k for k in _WATCHED_KEYS)
+
+
+def _watched(row: Sequence[object]) -> Watched:
+    return Watched.model_validate(dict(zip(_WATCHED_KEYS, row, strict=True)))
