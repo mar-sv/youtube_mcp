@@ -24,3 +24,10 @@ that rule; the real page had none.
 
 The opt-in live tests in tests/live/test_session_live.py read the real history
 and check channels, Watch days and the requested timezone.
+
+Watch progress (#17): the trimmed lockups had lost their progress bars. Four were put
+back by hand in the captured layout
+(contentImage.thumbnailViewModel.overlays[].thumbnailBottomOverlayViewModel.progressBar
+.thumbnailOverlayProgressBarViewModel.startPercent): Crust of Rust 37, the TED talk 100,
+Rust for Rustaceans 10 (YouTube's apparent floor) and Rick Astley 51. Shorts and the
+Music play have none, as on the real page; neither does Gangnam Style.

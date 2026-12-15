@@ -46,6 +46,7 @@ async def test_refresh_imports_history_and_search_finds_it(
             "channel": "Joshua Weissman",
             "url": "https://www.youtube.com/watch?v=bbbbbbbbbbb",
             "watched_on": "2025-12-08",
+            "watched_percent": None,
         }
     ]
     assert no_day["items"][0]["watched_on"] is None

@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS video_details (
 -- seq grows with recency: newest Watch history entry has the highest seq.
 -- watched_at: when a refresh stored the latest watch (internal only).
 -- watched_on: the Watch day of the latest watch, ISO date, or NULL when unknown.
+-- watched_percent: YouTube's progress bar for the latest watch (0-100), or NULL.
 CREATE TABLE IF NOT EXISTS watch_history (
     seq INTEGER PRIMARY KEY,
     id TEXT NOT NULL UNIQUE,
@@ -35,7 +36,8 @@ CREATE TABLE IF NOT EXISTS watch_history (
     duration_seconds INTEGER,
     watched_at TEXT NOT NULL,
     watched_on TEXT,
-    short INTEGER NOT NULL DEFAULT 0
+    short INTEGER NOT NULL DEFAULT 0,
+    watched_percent INTEGER
 );
 CREATE VIRTUAL TABLE IF NOT EXISTS watch_history_fts USING fts5(
     title, channel, content='watch_history', content_rowid='seq'
@@ -69,8 +71,13 @@ CREATE TABLE IF NOT EXISTS marks (
 
 _BACKFILLED = "watch_history_backfilled"
 """Mark: the Watch history was rebuilt from a whole read of the raw (FEhistory) source."""
+BARELY_WATCHED_PERCENT = 10
+"""Progress at or below this is Barely watched. YouTube seems to floor a started video's
+bar at 10%, so this means "opened, but watched little or none of it"."""
 _WORD = re.compile(r"\w+")
-_WATCHED_KEYS = ("id", "title", "channel", "url", "duration_seconds", "watched_on", "short")
+_WATCHED_KEYS = (
+    "id", "title", "channel", "url", "duration_seconds", "watched_on", "short", "watched_percent"
+)  # fmt: skip
 """The watch_history columns a Watched is read from, in that order."""
 
 
@@ -91,6 +98,8 @@ class Watched(BaseModel):
     watched_on: date | None
     """The Watch day of the latest watch; None when unknown."""
     short: bool
+    watched_percent: int | None
+    """YouTube's progress bar for the latest watch (0-100); None when unknown."""
 
 
 class Liked(BaseModel):
@@ -132,6 +141,10 @@ class Store:
                 "OR coalesce(duration_seconds > 0 AND duration_seconds <= ?, 0)",
                 (SHORTS_PATH, SHORT_MAX_SECONDS),
             )
+        if "watched_percent" not in columns:
+            self._db.execute("ALTER TABLE watch_history ADD COLUMN watched_percent INTEGER")
+            # Stored entries have no progress yet: read the whole feed once more to fill it.
+            self._db.execute("DELETE FROM marks WHERE name = ?", (_BACKFILLED,))
 
     def cached_videos(self, ids: Iterable[str]) -> dict[str, VideoDetails]:
         """Cached details for those of `ids` that are in the cache."""
@@ -180,6 +193,7 @@ class Store:
                 watched_at.isoformat(),
                 e.watch_day.isoformat() if e.watch_day else None,
                 e.short,
+                e.watched_percent,
             )
             for e in reversed(entries)
         ]
@@ -187,7 +201,9 @@ class Store:
             (before,) = self._db.execute("SELECT count(*) FROM watch_history").fetchone()
             for row in rows:
                 old = self._db.execute(
-                    "SELECT channel, duration_seconds FROM watch_history WHERE id = ?", (row[0],)
+                    "SELECT channel, duration_seconds, watched_percent FROM watch_history "
+                    "WHERE id = ?",
+                    (row[0],),
                 ).fetchone()
                 if old:
                     row = _keep_known(row, old)
@@ -195,9 +211,9 @@ class Store:
                 self._db.execute(
                     "INSERT INTO watch_history "
                     "(seq, id, title, channel, url, duration_seconds, watched_at, watched_on, "
-                    "short) "
+                    "short, watched_percent) "
                     "VALUES ((SELECT coalesce(max(seq), 0) + 1 FROM watch_history), "
-                    "?, ?, ?, ?, ?, ?, ?, ?)",
+                    "?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     row,
                 )
             (after,) = self._db.execute("SELECT count(*) FROM watch_history").fetchone()
@@ -227,16 +243,17 @@ class Store:
                 e.duration_seconds,
                 e.watch_day.isoformat() if e.watch_day else None,
                 e.short,
+                e.watched_percent,
             )
             for e in reversed(entries)
         ]
         with self._lock, self._db:
             old = self._db.execute(
-                "SELECT id, title, channel, url, duration_seconds, watched_at, watched_on, short "
-                "FROM watch_history ORDER BY seq"
+                "SELECT id, title, channel, url, duration_seconds, watched_at, watched_on, short, "
+                "watched_percent FROM watch_history ORDER BY seq"
             ).fetchall()
             old_watched_at = {row[0]: row[5] for row in old}
-            old_known = {row[0]: (row[2], row[4]) for row in old}
+            old_known = {row[0]: (row[2], row[4], row[8]) for row in old}
             kept = [row for row in old if row[0] not in feed_ids]
             rows = kept + [
                 (*r[:5], old_watched_at.get(r[0], watched_at.isoformat()), *r[5:])
@@ -247,8 +264,9 @@ class Store:
             self._db.execute("DELETE FROM watch_history")
             self._db.executemany(
                 "INSERT INTO watch_history "
-                "(seq, id, title, channel, url, duration_seconds, watched_at, watched_on, short) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "(seq, id, title, channel, url, duration_seconds, watched_at, watched_on, short, "
+                "watched_percent) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 [(seq, *row) for seq, row in enumerate(rows, start=1)],
             )
             self._db.execute("INSERT OR IGNORE INTO marks (name) VALUES (?)", (_BACKFILLED,))
@@ -287,16 +305,31 @@ class Store:
             ).fetchall()
         return [_watched(row) for row in rows]
 
-    def recent_watched(self, limit: int, offset: int, *, include_shorts: bool) -> list[Watched]:
+    def recent_watched(
+        self, limit: int, offset: int, *, include_shorts: bool, include_barely_watched: bool
+    ) -> list[Watched]:
         """Up to `limit` Watch history entries, newest first, skipping the newest `offset`.
-        Shorts are left out (and not counted) unless `include_shorts`."""
-        where = "" if include_shorts else "WHERE NOT short "
+        Shorts, and Barely watched entries (progress known and at most
+        BARELY_WATCHED_PERCENT), are left out (and not counted) unless asked for."""
+        conditions = []
+        if not include_shorts:
+            conditions.append("NOT short")
+        if not include_barely_watched:
+            conditions.append(f"coalesce(watched_percent > {BARELY_WATCHED_PERCENT:d}, 1)")
+        where = f"WHERE {' AND '.join(conditions)} " if conditions else ""
         with self._lock:
             rows = self._db.execute(
                 f"SELECT {_columns()} FROM watch_history {where}ORDER BY seq DESC LIMIT ? OFFSET ?",
                 (limit, offset),
             ).fetchall()
         return [_watched(row) for row in rows]
+
+    def update_progress(self, entries: Iterable[HistoryEntry]) -> None:
+        """Take the feed's progress for stored entries that show one, wherever they are:
+        resuming a video moves its bar without moving it in the feed."""
+        rows = [(e.watched_percent, e.id) for e in entries if e.watched_percent is not None]
+        with self._lock, self._db:
+            self._db.executemany("UPDATE watch_history SET watched_percent = ? WHERE id = ?", rows)
 
     def replace_liked(self, entries: Sequence[HistoryEntry]) -> tuple[int, int]:
         """Make the stored Liked videos exactly `entries` (the whole feed, newest first,
@@ -378,9 +411,11 @@ def _watched(row: Sequence[object]) -> Watched:
 
 
 def _keep_known(row: tuple, stored: tuple) -> tuple:
-    """`row` (id, title, channel, url, duration_seconds, ...) with a blank channel or unknown
-    duration taken from the `stored` (channel, duration_seconds) instead. Shorts shelf items
-    name neither, and must not blank what an earlier read found."""
+    """`row` (id, title, channel, url, duration_seconds, ..., watched_percent) with a blank
+    channel, unknown duration or unknown progress taken from the `stored` (channel,
+    duration_seconds, watched_percent) instead. Shorts shelf items name none of them, and
+    must not blank what an earlier read found."""
     channel = row[2] or stored[0]
     duration = row[4] if row[4] is not None else stored[1]
-    return (row[0], row[1], channel, row[3], duration, *row[5:])
+    percent = row[-1] if row[-1] is not None else stored[2]
+    return (row[0], row[1], channel, row[3], duration, *row[5:-1], percent)

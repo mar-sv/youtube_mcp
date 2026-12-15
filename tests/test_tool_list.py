@@ -158,7 +158,8 @@ async def test_get_recent_watch_history_is_read_only_closed_world_with_paging(cl
     assert tool.annotations.idempotent_hint is True
     assert tool.annotations.open_world_hint is False
     props = tool.input_schema["properties"]
-    assert set(props) == {"limit", "offset", "include_shorts"}
+    assert set(props) == {"limit", "offset", "include_shorts", "include_barely_watched"}
+    assert props["include_barely_watched"]["default"] is False
     assert props["limit"]["default"] == 10
     assert props["limit"]["minimum"] == 1
     assert props["limit"]["maximum"] == 50
