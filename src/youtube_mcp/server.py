@@ -57,7 +57,11 @@ class VideoList(BaseModel):
         None, description="Set when results were cut to the limit or filtered out."
     )
     notice: str | None = Field(
-        None, description="Set when the Watch history could not be refreshed; data may be stale."
+        None,
+        description=(
+            "Set when the Taste signals (Watch history and Liked videos) could not be refreshed; "
+            "data may be stale."
+        ),
     )
 
 
@@ -88,7 +92,11 @@ class HistorySearch(BaseModel):
     items: list[HistoryItem]
     hint: str | None = Field(None, description="Set when more matches exist than were returned.")
     notice: str | None = Field(
-        None, description="Set when the Watch history could not be refreshed; data may be stale."
+        None,
+        description=(
+            "Set when the Taste signals (Watch history and Liked videos) could not be refreshed; "
+            "data may be stale."
+        ),
     )
 
 
@@ -103,7 +111,11 @@ class LikedList(BaseModel):
     items: list[LikedItem]
     hint: str | None = Field(None, description="Set when more Liked videos exist than returned.")
     notice: str | None = Field(
-        None, description="Set when the Liked videos could not be refreshed; data may be stale."
+        None,
+        description=(
+            "Set when the Taste signals (Watch history and Liked videos) could not be refreshed; "
+            "data may be stale."
+        ),
     )
 
 
@@ -382,21 +394,24 @@ def create_server(
         video_id = _require_video_id(video)
         session_notice = None
         try:
-            found = session.up_next(video_id)
+            found = [e for e in session.up_next(video_id) if e.id != video_id]
         except SessionUnavailable as e:
             log.warning("Up next unavailable, falling back to search: %s", e)
             session_notice = str(e)
         except Exception:
             log.exception("Reading Up next failed; falling back to search")
         else:
-            result = video_list(
-                [e.id for e in found if e.id != video_id],
-                include_seen=include_seen,
-                include_shorts=include_shorts,
-                limit=limit,
-                shorts={e.id for e in found if e.short},
-            )
-            return UpNextList(**result.model_dump())
+            if found:
+                result = video_list(
+                    [e.id for e in found],
+                    include_seen=include_seen,
+                    include_shorts=include_shorts,
+                    limit=limit,
+                    shorts={e.id for e in found if e.short},
+                )
+                return UpNextList(**result.model_dump())
+            # An empty Up next is unreadable, not a real answer: YouTube always lists some.
+            log.warning("Up next lists no other videos; falling back to search")
 
         try:
             source = get_details([video_id]).get(video_id)
@@ -507,7 +522,8 @@ def create_server(
         """Search the user's YouTube Watch history (Seen videos) by keyword.
 
         Every word must match a title or channel word (as a prefix); best matches first.
-        Use it to find "that video about X I watched".
+        Use it to find "that video about X I watched". Shorts are included on purpose: the
+        Watch history is a record of what was watched, not a suggestion.
         """
         notice = refresh_if_stale()
         found = store.search_watched(query, limit + 1)

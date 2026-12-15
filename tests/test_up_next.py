@@ -146,6 +146,20 @@ async def test_failing_endpoint_falls_back_to_search_for_title_and_channel(
     assert result["notice"] is None
 
 
+@pytest.mark.parametrize("found", [[], [up_next(SOURCE)]], ids=["empty", "only-itself"])
+async def test_empty_up_next_falls_back_to_search(
+    make_server: MakeServer, session: FakeSession, found: list
+):
+    session.up_next_lists[SOURCE] = found
+    api = fallback_api(video("aaaaaaaaaaa"))
+
+    result = await get_up_next(make_server(api))
+
+    assert api.searches == [(FALLBACK_QUERY, 50)]
+    assert ids(result) == ["aaaaaaaaaaa"]
+    assert "search" in result["fallback"]
+
+
 async def test_fallback_without_data_api_is_a_tool_error(
     make_server: MakeServer, session: FakeSession
 ):

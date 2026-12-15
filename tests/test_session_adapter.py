@@ -32,7 +32,8 @@ class FakeYtDlp:
     pages, whose entries (`entries`, `liked` and `home`) are replayed lazily, and the Youtube
     extractor answers internal API calls with `api_response`. Optionally raises, logs a
     warning while paging or calling the API, or has cookies without a login
-    (`authenticated=False`)."""
+    (`authenticated=False`). `cookie_error` is raised where yt-dlp loads the cookies: when
+    extracting a feed, or when initializing an extractor."""
 
     def __init__(
         self,
@@ -43,11 +44,13 @@ class FakeYtDlp:
         home: Iterable[dict[str, Any]] = (),
         authenticated: bool = True,
         api_response: Any = None,
+        cookie_error: Exception | None = None,
     ):
         self.pages = {HISTORY_PAGE: list(entries), LIKED_PAGE: list(liked), HOME_PAGE: list(home)}
         self.api_response = api_response
         self.api_calls: list[tuple[str, dict[str, Any]]] = []
         self.error = error
+        self.cookie_error = cookie_error
         self.warning = warning
         self.params: dict[str, Any] = {}
         self.urls: list[str] = []
@@ -68,6 +71,8 @@ class FakeYtDlp:
         assert download is False and process is False
         self.urls.append(url)
         self.ie_keys.append(ie_key)
+        if self.cookie_error:
+            raise self.cookie_error
         if self.error:
             raise self.error
         if url == ":ythis":
@@ -99,6 +104,8 @@ class FakeExtractor:
         self.initialized = False
 
     def initialize(self) -> None:
+        if self.ydl.cookie_error:
+            raise self.ydl.cookie_error
         self.initialized = True
 
     def _call_api(self, ep: str, query: dict[str, Any], video_id: str) -> Any:
@@ -305,7 +312,7 @@ async def test_cookies_rejected_by_youtube_become_open_firefox_hint(make_server:
 async def test_unreadable_cookies_name_the_profile_variable(
     make_server: MakeServer, profile: str | None, named: str, error: Exception
 ):
-    ytdlp = FakeYtDlp(error=error)
+    ytdlp = FakeYtDlp(cookie_error=error)
     session = FirefoxSession(profile, ydl_class=ytdlp)
 
     async with Client(make_server(session_=session)) as c:
@@ -428,7 +435,10 @@ async def test_logged_out_up_next_does_not_call_the_endpoint(make_server: MakeSe
 
 
 async def test_unreadable_cookies_for_up_next_name_the_profile_variable(make_server: MakeServer):
-    result = await call_up_next(FakeYtDlp(error=cookie_load_failure()), make_server)
+    ytdlp = FakeYtDlp(cookie_error=cookie_load_failure())
+
+    result = await call_up_next(ytdlp, make_server)
 
     assert [i["id"] for i in result["items"]] == ["fallback001"]
     assert "YOUTUBE_MCP_FIREFOX_PROFILE" in result["notice"]
+    assert ytdlp.api_calls == []
