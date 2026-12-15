@@ -12,6 +12,13 @@ _Avoid_: History, activity
 The calendar day YouTube files a Watch history entry under. A video rewatched on a later day moves to that day.
 _Avoid_: Watch time, timestamp
 
+**Watch progress**:
+How far into a video the latest watch stopped, as YouTube's red progress bar shows it (0-100%). A resume point, not time spent watching; YouTube shows at least 10% for a started video. Shorts have none.
+_Avoid_: Watch time, completion
+
+**Barely watched**:
+A Watch history entry whose Watch progress is 10% or less. Hidden from recent Watch history unless asked for; still Seen, still searchable.
+
 **Music play**:
 A play on YouTube Music. Not part of the Watch history.
 

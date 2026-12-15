@@ -18,6 +18,11 @@
             "overlays": [
              {
               "thumbnailBottomOverlayViewModel": {
+               "progressBar": {
+                "thumbnailOverlayProgressBarViewModel": {
+                 "startPercent": 51
+                }
+               },
                "badges": [
                 {
                  "thumbnailBadgeViewModel": {

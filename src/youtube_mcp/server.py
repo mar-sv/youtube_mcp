@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from youtube_mcp.data_api import SEARCH_MAX_RESULTS, DataApi, DataApiError, VideoDetails
 from youtube_mcp.session import HistoryEntry, SessionExpired, SessionUnavailable, YouTubeSession
 from youtube_mcp.shorts import is_short
-from youtube_mcp.store import Store, StoredWatch
+from youtube_mcp.store import BARELY_WATCHED_PERCENT, Store, StoredWatch
 from youtube_mcp.taste import TasteProfile, taste_profile
 from youtube_mcp.video_ids import parse_video_id
 
@@ -83,6 +83,13 @@ class HistoryItem(BaseModel):
     watched_on: date | None = Field(
         description="The Watch day of the latest watch (local calendar day); null if unknown."
     )
+    watched_percent: int | None = Field(
+        description=(
+            "Where the latest watch stopped, as YouTube's red progress bar shows it (0-100; "
+            "100 is finished, and YouTube shows at least 10 for a started video); null if "
+            "unknown, e.g. Shorts. It is the resume point, not time spent watching."
+        )
+    )
 
 
 class HistorySearch(BaseModel):
@@ -105,6 +112,13 @@ class RecentItem(BaseModel):
     url: str
     watched_on: date | None = Field(
         description="The Watch day of the latest watch (local calendar day); null if unknown."
+    )
+    watched_percent: int | None = Field(
+        description=(
+            "Where the latest watch stopped, as YouTube's red progress bar shows it (0-100; "
+            "100 is finished, and YouTube shows at least 10 for a started video); null if "
+            "unknown, e.g. Shorts. It is the resume point, not time spent watching."
+        )
     )
 
 
@@ -183,6 +197,8 @@ def create_server(
             added = store.backfill_watched([e for e, _ in feed], watched_at=now)
         else:
             added = store.record_watched(_watched_since_last_refresh(feed), watched_at=now)
+            # Resuming a video moves its progress bar but not always its place in the feed.
+            store.update_progress(e for e, _ in feed)
         store.set_last_refresh(WATCH_HISTORY_SOURCE, now)
         return added
 
@@ -551,7 +567,12 @@ def create_server(
         found = store.search_watched(query, limit + 1)
         items = [
             HistoryItem(
-                id=w.id, title=w.title, channel=w.channel, url=w.url, watched_on=w.watched_on
+                id=w.id,
+                title=w.title,
+                channel=w.channel,
+                url=w.url,
+                watched_on=w.watched_on,
+                watched_percent=w.watched_percent,
             )
             for w in found[:limit]
         ]
@@ -577,15 +598,30 @@ def create_server(
             int, Field(description="Skip this many of the newest entries, to page back.", ge=0)
         ] = 0,
         include_shorts: Annotated[bool, Field(description="Also list Shorts.")] = False,
+        include_barely_watched: Annotated[
+            bool,
+            Field(
+                description=(
+                    f"Also list videos watched {BARELY_WATCHED_PERCENT}% or less "
+                    "(opened but barely watched)."
+                )
+            ),
+        ] = False,
     ) -> RecentList:
         """List what the user watched most recently on YouTube (the Watch history), newest
-        first, with each entry's Watch day.
+        first, with each entry's Watch day and how far it was watched.
 
         Shows the latest watch of each video once; Music plays are not in the Watch history.
-        Shorts are hidden unless include_shorts is true. Page back with offset.
+        Shorts, and videos watched 10% or less, are hidden unless asked for. Page back
+        with offset.
         """
         notice = refresh_if_stale()
-        found = store.recent_watched(limit + 1, offset, include_shorts=include_shorts)
+        found = store.recent_watched(
+            limit + 1,
+            offset,
+            include_shorts=include_shorts,
+            include_barely_watched=include_barely_watched,
+        )
         items = [
             RecentItem(
                 id=w.id,
@@ -594,6 +630,7 @@ def create_server(
                 duration_seconds=w.duration_seconds,
                 url=w.url,
                 watched_on=w.watched_on,
+                watched_percent=w.watched_percent,
             )
             for w in found[:limit]
         ]

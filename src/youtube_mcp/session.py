@@ -29,6 +29,9 @@ class HistoryEntry(BaseModel):
     short: bool
     watch_day: date | None = None
     """The Watch day of a Watch history entry; None when unknown, and for other feeds."""
+    watched_percent: int | None = None
+    """Where the user's last watch stopped, as YouTube's progress bar shows it (0-100);
+    None when the entry shows no bar (Shorts), and for other feeds."""
 
 
 class UpNextEntry(BaseModel):
@@ -444,7 +447,7 @@ def _lockup_entry(lockup: dict[str, Any]) -> HistoryEntry | None:
         channel=channel,
         duration_seconds=_duration(lockup.get("contentImage")),
         short=short,
-    )
+    ).model_copy(update={"watched_percent": _progress(lockup.get("contentImage"))})
 
 
 def _shorts_entry(lockup: dict[str, Any]) -> HistoryEntry | None:
@@ -470,6 +473,21 @@ def _entry(
         music_play=is_music_play(channel, url),
         short=short or is_short(url, duration_seconds),
     )
+
+
+def _progress(node: Any) -> int | None:
+    """The startPercent (0-100) of the first progress bar found in `node`."""
+    if isinstance(node, list):
+        for item in node:
+            if (found := _progress(item)) is not None:
+                return found
+        return None
+    if not isinstance(node, dict):
+        return None
+    percent = _get(node, "thumbnailOverlayProgressBarViewModel", "startPercent")
+    if isinstance(percent, int | float) and not isinstance(percent, bool):
+        return max(0, min(100, round(percent)))
+    return _progress(list(node.values()))
 
 
 _DURATION = re.compile(r"(?:(\d+):)?(\d{1,2}):(\d{2})")

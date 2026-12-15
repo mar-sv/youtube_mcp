@@ -115,6 +115,7 @@ def entry(
     music_play: bool = False,
     watch_day: date | None = None,
     short: bool = False,
+    watched_percent: int | None = None,
 ) -> HistoryEntry:
     """A feed entry. A `short` one is linked as /shorts/ and lasts 30 seconds."""
     return HistoryEntry(
@@ -126,6 +127,7 @@ def entry(
         music_play=music_play,
         watch_day=watch_day,
         short=short,
+        watched_percent=watched_percent,
     )
 
 

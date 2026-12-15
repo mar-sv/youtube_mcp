@@ -37,6 +37,7 @@ async def test_lists_newest_first_with_details_and_watch_day(
                 "duration_seconds": 600,
                 "url": "https://www.youtube.com/watch?v=bbbbbbbbbbb",
                 "watched_on": "2026-01-01",
+                "watched_percent": None,
             },
             {
                 "id": "aaaaaaaaaaa",
@@ -45,6 +46,7 @@ async def test_lists_newest_first_with_details_and_watch_day(
                 "duration_seconds": 600,
                 "url": "https://www.youtube.com/watch?v=aaaaaaaaaaa",
                 "watched_on": None,
+                "watched_percent": None,
             },
         ],
         "hint": None,

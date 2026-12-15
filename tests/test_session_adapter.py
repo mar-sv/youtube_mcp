@@ -192,6 +192,7 @@ async def test_imports_recorded_history_feed(make_server: MakeServer):
             "channel": "Jon Gjengset",
             "url": "https://www.youtube.com/watch?v=8KkKuTCFvzI",
             "watched_on": "2026-12-14",
+            "watched_percent": 37,
         },
         {
             "id": "rQ55cwW6Kds",
@@ -199,6 +200,7 @@ async def test_imports_recorded_history_feed(make_server: MakeServer):
             "channel": "Jon Gjengset",
             "url": "https://www.youtube.com/watch?v=rQ55cwW6Kds",
             "watched_on": "2026-12-08",
+            "watched_percent": 10,
         },
     ]
     assert short.structured_content is not None

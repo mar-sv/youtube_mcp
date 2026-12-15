@@ -85,6 +85,24 @@ def test_reads_entries_with_channels_shorts_and_watch_days():
     assert entries[2].url == "https://www.youtube.com/watch?v=8KkKuTCFvzI"
 
 
+def test_reads_the_watch_progress_bar():
+    entries = list(session(FakeYtDlp(), CAPTURED).watch_history())
+
+    # Shorts, the Music play and a video without a bar have no progress.
+    assert {e.id: e.watched_percent for e in entries} == {
+        "9bZkp7q19f0": None,
+        "tPEE9ZwTmy0": None,
+        "Sh0rtVid002": None,
+        "8KkKuTCFvzI": 37,
+        "Sh0rtVid003": None,
+        "Ks-_Mh1QhMc": 100,
+        "rQ55cwW6Kds": 10,
+        "fJ9rUzIMcZQ": None,
+        "dQw4w9WgXcQ": 51,
+        "Sh0rtVid004": None,
+    }
+
+
 @pytest.mark.parametrize(
     ("header", "now", "watch_day"),
     [

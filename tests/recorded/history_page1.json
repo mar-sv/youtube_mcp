@@ -168,6 +168,11 @@
                 "overlays": [
                  {
                   "thumbnailBottomOverlayViewModel": {
+                   "progressBar": {
+                    "thumbnailOverlayProgressBarViewModel": {
+                     "startPercent": 37
+                    }
+                   },
                    "badges": [
                     {
                      "thumbnailBadgeViewModel": {
@@ -337,6 +342,11 @@
                 "overlays": [
                  {
                   "thumbnailBottomOverlayViewModel": {
+                   "progressBar": {
+                    "thumbnailOverlayProgressBarViewModel": {
+                     "startPercent": 100
+                    }
+                   },
                    "badges": [
                     {
                      "thumbnailBadgeViewModel": {
@@ -426,6 +436,11 @@
                 "overlays": [
                  {
                   "thumbnailBottomOverlayViewModel": {
+                   "progressBar": {
+                    "thumbnailOverlayProgressBarViewModel": {
+                     "startPercent": 10
+                    }
+                   },
                    "badges": [
                     {
                      "thumbnailBadgeViewModel": {
