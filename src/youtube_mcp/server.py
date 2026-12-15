@@ -3,7 +3,9 @@
 import logging
 import threading
 from collections.abc import Callable
+from contextlib import closing
 from datetime import datetime, timedelta
+from itertools import islice
 from typing import Annotated
 
 from fastmcp import FastMCP
@@ -35,6 +37,8 @@ lose those for good. A run of stored entries is a safe sign that the rest is alr
 """
 WATCH_HISTORY_SOURCE = "watch_history"
 LIKED_SOURCE = "liked_videos"
+HOME_FEED_ENTRIES = 50
+"""get_home_feed reads this many home feed entries: one Data API details batch."""
 
 
 class VideoItem(BaseModel):
@@ -268,10 +272,10 @@ def create_server(
 
         Takes candidate IDs, best first. Leaves out Seen videos unless `include_seen`,
         then enriches the rest with details (cache first, one Data API batch for the rest)
-        and leaves out Shorts unless `include_shorts`. `shorts` are IDs known to be Shorts
-        by their link (a /shorts/ URL), Shorts whatever their duration.
+        and leaves out Shorts unless `include_shorts`. `shorts` holds IDs already known to
+        be Shorts (e.g. by their /shorts/ link): left out before enrichment, so they
+        spend no quota.
         """
-        linked_shorts = shorts or set()
         ids = list(dict.fromkeys(ids))
         notice = None
         left_out: list[str] = []
@@ -281,17 +285,21 @@ def create_server(
             ids = [i for i in ids if i not in seen]
             if seen:
                 left_out.append(f"{len(seen)} Seen videos (pass include_seen=true to include)")
+        linked_shorts = 0
+        if not include_shorts and shorts:
+            linked_shorts = sum(i in shorts for i in ids)
+            ids = [i for i in ids if i not in shorts]
         details = get_details(ids) if ids else {}
         found = [d for d in (details.get(i) for i in ids) if d is not None]
         if not include_shorts:
-            left = [
-                d
-                for d in found
-                if not (is_short(d.url, d.duration_seconds) or d.id in linked_shorts)
-            ]
-            if n_shorts := len(found) - len(left):
-                left_out.append(f"{n_shorts} Shorts (pass include_shorts=true to include)")
-            found = left
+            left_out_shorts: list[VideoDetails] = []
+            kept: list[VideoDetails] = []
+            for d in found:
+                (left_out_shorts if is_short(d.url, d.duration_seconds) else kept).append(d)
+            found = kept
+            short_count = linked_shorts + len(left_out_shorts)
+            if short_count:
+                left_out.append(f"{short_count} Shorts (pass include_shorts=true to include)")
         items = [
             VideoItem(
                 id=d.id,
@@ -414,6 +422,44 @@ def create_server(
                 "YouTube's Up next could not be read, so these come from a YouTube search for "
                 "the video's title and channel."
             ),
+        )
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Get home feed",
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=True,
+        )
+    )
+    def get_home_feed(
+        include_seen: Annotated[
+            bool, Field(description="Also return Seen videos (in the Watch history).")
+        ] = False,
+        include_shorts: Annotated[bool, Field(description="Also return Shorts.")] = False,
+        limit: Annotated[int, Field(description="Most results to return.", ge=1, le=50)] = 10,
+    ) -> VideoList:
+        """Get the user's YouTube home feed: what YouTube currently thinks they'd like.
+
+        Returns ID, title, channel, duration and URL of each video, top of the feed first.
+        Seen videos and Shorts are left out unless asked for.
+        """
+        try:
+            # Close the feed after the top entries, so no further page is fetched.
+            with closing(session.home_feed()) as entries:
+                feed = list(islice(entries, HOME_FEED_ENTRIES))
+            if not feed:
+                # A logged-in home feed is never empty: the session is logged out.
+                raise SessionExpired()
+        except SessionUnavailable as e:
+            raise ToolError(str(e)) from e
+        return video_list(
+            [e.id for e in feed],
+            include_seen=include_seen,
+            include_shorts=include_shorts,
+            limit=limit,
+            shorts={e.id for e in feed if is_short(e.url, e.duration_seconds)},
         )
 
     @mcp.tool(

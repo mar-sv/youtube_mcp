@@ -10,6 +10,8 @@ from youtube_mcp.store import Store
 
 WATCH = "https://www.youtube.com/watch?v=aaaaaaaaaaa"
 SHORTS = "https://www.youtube.com/shorts/aaaaaaaaaaa"
+UPPER_SHORTS = "https://www.youtube.com/Shorts/aaaaaaaaaaa"
+"""The path match is case-sensitive: not a Short by its URL."""
 
 CASES = [
     (WATCH, None, False),
@@ -20,6 +22,8 @@ CASES = [
     (SHORTS, None, True),
     (SHORTS, 0, True),
     (SHORTS, 600, True),
+    (UPPER_SHORTS, None, False),
+    (UPPER_SHORTS, 600, False),
 ]
 
 

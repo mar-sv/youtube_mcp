@@ -24,13 +24,15 @@ INVALID_COOKIES = (
 
 HISTORY_PAGE = "https://www.youtube.com/feed/history"
 LIKED_PAGE = "https://www.youtube.com/playlist?list=LL"
+HOME_PAGE = "https://www.youtube.com/feed/recommended"
 
 
 class FakeYtDlp:
-    """Stands in for yt_dlp.YoutubeDL: ':ythis' and ':ytfav' resolve to their feed pages,
-    whose entries (`entries` and `liked`) are replayed lazily, and the Youtube extractor
-    answers internal API calls with `api_response`. Optionally raises, or logs a warning
-    while paging or calling the API."""
+    """Stands in for yt_dlp.YoutubeDL: ':ythis', ':ytfav' and ':ytrec' resolve to their feed
+    pages, whose entries (`entries`, `liked` and `home`) are replayed lazily, and the Youtube
+    extractor answers internal API calls with `api_response`. Optionally raises, logs a
+    warning while paging or calling the API, or has cookies without a login
+    (`authenticated=False`)."""
 
     def __init__(
         self,
@@ -38,9 +40,11 @@ class FakeYtDlp:
         error: Exception | None = None,
         warning: str | None = None,
         liked: Iterable[dict[str, Any]] = (),
+        home: Iterable[dict[str, Any]] = (),
+        authenticated: bool = True,
         api_response: Any = None,
     ):
-        self.pages = {HISTORY_PAGE: list(entries), LIKED_PAGE: list(liked)}
+        self.pages = {HISTORY_PAGE: list(entries), LIKED_PAGE: list(liked), HOME_PAGE: list(home)}
         self.api_response = api_response
         self.api_calls: list[tuple[str, dict[str, Any]]] = []
         self.error = error
@@ -48,6 +52,7 @@ class FakeYtDlp:
         self.params: dict[str, Any] = {}
         self.urls: list[str] = []
         self.ie_keys: list[str | None] = []
+        self.authenticated = authenticated
 
     def __call__(self, params: dict[str, Any]) -> "FakeYtDlp":
         self.params = params
@@ -69,11 +74,13 @@ class FakeYtDlp:
             return {"_type": "url", "url": HISTORY_PAGE}
         if url == ":ytfav":
             return {"_type": "url", "url": LIKED_PAGE, "ie_key": "YoutubeTab"}
+        if url == ":ytrec":
+            return {"_type": "url", "url": HOME_PAGE, "ie_key": "YoutubeTab"}
         return {"_type": "playlist", "id": url, "entries": self._pages(self.pages[url])}
 
-    def get_info_extractor(self, ie_key: str) -> "FakeYoutubeIE":
-        assert ie_key == "Youtube"
-        return FakeYoutubeIE(self)
+    def get_info_extractor(self, ie_key: str) -> "FakeExtractor":
+        assert ie_key in ("Youtube", "YoutubeTab"), f"no yt-dlp extractor {ie_key!r}"
+        return FakeExtractor(self, ie_key)
 
     def _pages(self, entries: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:
         if self.warning:
@@ -81,14 +88,23 @@ class FakeYtDlp:
         yield from entries
 
 
-class FakeYoutubeIE:
-    """Stands in for yt-dlp's Youtube extractor, whose _call_api signs internal API calls
-    with the session cookies."""
+class FakeExtractor:
+    """Stands in for yt-dlp's Youtube and YoutubeTab extractors: whether the cookies hold a
+    login, and (Youtube) internal API calls signed with the session cookies."""
 
-    def __init__(self, ydl: FakeYtDlp):
+    def __init__(self, ydl: FakeYtDlp, ie_key: str):
         self.ydl = ydl
+        self.ie_key = ie_key
+        self.is_authenticated = ydl.authenticated
+        self.initialized = False
+
+    def initialize(self) -> None:
+        self.initialized = True
 
     def _call_api(self, ep: str, query: dict[str, Any], video_id: str) -> Any:
+        assert self.ie_key == "Youtube"
+        # yt-dlp only notices rotated cookies (the INVALID_COOKIES warning) once initialized.
+        assert self.initialized, "yt-dlp extractors must be initialize()d before use"
         self.ydl.api_calls.append((ep, query))
         if self.ydl.error:
             raise self.ydl.error
@@ -182,6 +198,48 @@ async def test_imports_recorded_liked_videos_feed(make_server: MakeServer):
             "url": "https://www.youtube.com/watch?v=Ks-_Mh1QhMc",
         },
     ]
+
+
+async def test_reads_recorded_home_feed(make_server: MakeServer):
+    # home_entries.json is hand-written, not captured (see home_entries.NOTE.txt); the live
+    # test checks the real feed has this shape.
+    ytdlp = FakeYtDlp(home=recorded("home_entries.json"))
+    data_api = FakeDataApi(
+        [
+            video("rQ55cwW6Kds", "Rust for Rustaceans: interior mutability", "Jon Gjengset", 5410),
+            video("tPEE9ZwTmy0", "Shortest video on YouTube", "", 19),
+            video("Ks-_Mh1QhMc", "Your body language may shape who you are", "TED", 1262),
+        ]
+    )
+
+    async with Client(make_server(data_api, session_=FirefoxSession(ydl_class=ytdlp))) as c:
+        found = await c.call_tool("get_home_feed", {"include_seen": True})
+
+    assert ytdlp.urls == [":ytrec", HOME_PAGE]
+    assert found.structured_content is not None
+    # The Short (/shorts/ link) is left out unfetched; the playlist entry is not a video.
+    assert [i["id"] for i in found.structured_content["items"]] == ["rQ55cwW6Kds", "Ks-_Mh1QhMc"]
+    assert data_api.calls == [["rQ55cwW6Kds", "Ks-_Mh1QhMc"]]
+
+
+async def test_logged_out_home_feed_becomes_open_firefox_hint(make_server: MakeServer):
+    # yt-dlp serves ':ytrec' without a login (no "Login details are needed" error), as a
+    # generic logged-out feed: the cookies without a login give the session away.
+    ytdlp = FakeYtDlp(home=recorded("home_entries.json"), authenticated=False)
+
+    async with Client(make_server(session_=FirefoxSession(ydl_class=ytdlp))) as c:
+        with pytest.raises(ToolError, match="open Firefox and visit YouTube"):
+            await c.call_tool("get_home_feed", {"include_seen": True})
+
+    assert HOME_PAGE not in ytdlp.urls  # no feed fetched for a logged-out session
+
+
+async def test_empty_home_feed_becomes_open_firefox_hint(make_server: MakeServer):
+    ytdlp = FakeYtDlp(home=[])
+
+    async with Client(make_server(session_=FirefoxSession(ydl_class=ytdlp))) as c:
+        with pytest.raises(ToolError, match="open Firefox and visit YouTube"):
+            await c.call_tool("get_home_feed", {"include_seen": True})
 
 
 async def test_reads_cookies_from_the_configured_profile(make_server: MakeServer):
@@ -278,6 +336,8 @@ SHORT = "Sh0rtVid001"
 
 
 def recorded_up_next(logged_out: bool = False) -> dict[str, Any]:
+    """The recorded `next` response. Captured logged out, then hand-edited (loggedOut set
+    false, synthetic Shorts shelf with SHORT): see recorded/up_next_response.NOTE.txt."""
     response = json.loads((RECORDED / "up_next_response.json").read_text(encoding="utf-8"))
     response["responseContext"]["mainAppWebResponseContext"]["loggedOut"] = logged_out
     return response
@@ -340,10 +400,15 @@ async def test_failing_or_unreadable_up_next_falls_back_to_search(
 @pytest.mark.parametrize(
     "ytdlp",
     [
+        # No login in the cookies: caught before calling the endpoint.
+        FakeYtDlp(api_response=recorded_up_next(), authenticated=False),
+        # Login cookies, but YouTube answers as to a logged-out visitor.
         FakeYtDlp(api_response=recorded_up_next(logged_out=True)),
+        # Rotated cookies: yt-dlp warns (once the extractor is initialized) and answers anyway.
         FakeYtDlp(api_response=recorded_up_next(), warning=INVALID_COOKIES),
         FakeYtDlp(error=ExtractorError("Sign in to confirm you're not a bot", expected=True)),
     ],
+    ids=["no-login", "logged-out-answer", "cookies-rotated", "sign-in-error"],
 )
 async def test_logged_out_up_next_falls_back_with_open_firefox_notice(
     make_server: MakeServer, ytdlp: FakeYtDlp
@@ -352,6 +417,14 @@ async def test_logged_out_up_next_falls_back_with_open_firefox_notice(
 
     assert [i["id"] for i in result["items"]] == ["fallback001"]
     assert "open Firefox and visit YouTube" in result["notice"]
+
+
+async def test_logged_out_up_next_does_not_call_the_endpoint(make_server: MakeServer):
+    ytdlp = FakeYtDlp(api_response=recorded_up_next(), authenticated=False)
+
+    await call_up_next(ytdlp, make_server)
+
+    assert ytdlp.api_calls == []
 
 
 async def test_unreadable_cookies_for_up_next_name_the_profile_variable(make_server: MakeServer):
