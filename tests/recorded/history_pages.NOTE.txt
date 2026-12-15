@@ -1,25 +1,26 @@
-history_page1.json and history_page2.json are HAND-BUILT; history_logged_out.json
-is CAPTURED, then TRIMMED.
+history_page1.json and history_page2.json are CAPTURED, then TRIMMED and
+ANONYMISED. history_logged_out.json is CAPTURED, then TRIMMED.
 
-history_logged_out.json is a real answer of YouTube's internal `browse` endpoint
-(browseId FEhistory), called through yt-dlp's Youtube extractor `_call_api` with
-cookies from a Firefox profile whose YouTube login had lapsed (Dec 2026). Trimmed
-to responseContext.mainAppWebResponseContext.loggedOut and the tab contents
-(an empty-state messageRenderer); tracking params and the topbar dropped.
+All three are real answers of YouTube's internal `browse` endpoint, called through
+yt-dlp's Youtube extractor `_call_api` with cookies from a Firefox profile
+(Dec 15 2026, local time UTC+1):
+- history_page1.json: {"browseId": "FEhistory"}, logged in.
+- history_page2.json: {"continuation": <page 1's token>}, logged in.
+- history_logged_out.json: {"browseId": "FEhistory"} while the login had lapsed.
 
-No logged-in capture was possible when these were made, so the two history pages
-are built by hand in the current layout: day sections (itemSectionRenderer with
-an itemSectionHeaderRenderer title) holding video lockupViewModels (the same
-shape as the real lockups in up_next_response.json, plus a contentImage duration
-badge) and reelShelfRenderer Shorts (shortsLockupViewModel), with the first page
-ending in a continuationItemRenderer whose token fetches page 2
-(onResponseReceivedActions[].appendContinuationItemsAction.continuationItems).
-Videos are well-known public ones, not anyone's real Watch history.
+Trimming kept the layout the parser reads and dropped the rest: tracking params,
+menus, hover buttons, avatars, accessibility labels, player params, the topbar
+and responseContext (except loggedOut). Page 1 keeps the sections Today (a
+LOCKUP_CONTENT_TYPE_SHORT lockup), Yesterday (a Shorts shelf item, a video lockup,
+a Short lockup), Sunday and Dec 8; page 2 keeps Dec 7 and Dec 6 (a Shorts shelf
+item and a video). Page 2's own continuation item was removed, so it is the last
+page; page 1's token was replaced with HISTORY_PAGE_2_TOKEN.
 
-The opt-in live test
-tests/live/test_session_live.py::test_reads_the_first_watch_history_page
-reads the real first page. To replace these with a real capture: in a logged-in
-session, call `_call_api("browse", {"browseId": "FEhistory"}, ...)` and then
-`_call_api("browse", {"continuation": <token>}, ...)`, keep a few sections per
-page, and swap any personal videos for public ones before committing (the repo
-is public).
+Anonymising (the repo is public): every video was swapped for a well-known
+public one or a synthetic Sh0rtVid00N ID: ID, title, channel, view counts and
+duration badge rewritten; `&t=` and `&pp=` URL params removed. The second Dec 8
+video was rewritten as a Music play (Bohemian Rhapsody, "Queen - Topic") to cover
+that rule; the real page had none.
+
+The opt-in live tests in tests/live/test_session_live.py read the real history
+and check channels, Watch days and the requested timezone.

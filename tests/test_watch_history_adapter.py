@@ -27,6 +27,7 @@ from youtube_mcp.session import (
 
 CET = timezone(timedelta(hours=1))
 NOW = datetime(2026, 12, 16, 9, 30, tzinfo=CET)  # a Wednesday
+CAPTURED = datetime(2026, 12, 15, 15, 30, tzinfo=CET)  # when the recorded pages were captured
 
 
 def session(ytdlp: FakeYtDlp, now: datetime = NOW) -> FirefoxSession:
@@ -40,7 +41,7 @@ def page(*sections: tuple[str, list[dict[str, Any]] | None]) -> dict[str, Any]:
     contents = response["contents"]["twoColumnBrowseResultsRenderer"]["tabs"][0]["tabRenderer"][
         "content"
     ]["sectionListRenderer"]["contents"]
-    lockup = contents[1]["itemSectionRenderer"]["contents"][0]  # TED, under "Yesterday"
+    lockup = contents[1]["itemSectionRenderer"]["contents"][1]  # Crust of Rust, "Yesterday"
     contents[:] = [
         {
             "itemSectionRenderer": {
@@ -54,32 +55,34 @@ def page(*sections: tuple[str, list[dict[str, Any]] | None]) -> dict[str, Any]:
 
 
 def test_reads_entries_with_channels_shorts_and_watch_days():
-    entries = list(session(FakeYtDlp()).watch_history())
+    entries = list(session(FakeYtDlp(), CAPTURED).watch_history())
 
     assert [
         (e.id, e.title, e.channel, e.duration_seconds, e.short, e.music_play, e.watch_day)
         for e in entries
     ] == [
-        ("8KkKuTCFvzI", "Crust of Rust: async/await", "Jon Gjengset", 12873, False, False,
-         date(2026, 12, 16)),
-        ("tPEE9ZwTmy0", "Shortest video on YouTube", "", None, True, False, date(2026, 12, 16)),
-        ("fJ9rUzIMcZQ", "Bohemian Rhapsody", "Queen - Topic", 355, False, True,
-         date(2026, 12, 16)),
-        ("Ks-_Mh1QhMc", "Your body language may shape who you are", "TED", 1262, False, False,
+        # Page one. A Short as a lockup has its channel; one in a Shorts shelf has none.
+        ("tPEE9ZwTmy0", "Shortest video on YouTube", "Shortest Channel", None, True, False,
          date(2026, 12, 15)),
+        ("Sh0rtVid002", "A short clip", "", None, True, False, date(2026, 12, 14)),
+        ("8KkKuTCFvzI", "Crust of Rust: async/await", "Jon Gjengset", 12873, False, False,
+         date(2026, 12, 14)),
+        ("Sh0rtVid003", "Another short clip", "TED", None, True, False, date(2026, 12, 14)),
+        ("Ks-_Mh1QhMc", "Your body language may shape who you are", "TED", 1262, False, False,
+         date(2026, 12, 13)),
         ("rQ55cwW6Kds", "Rust for Rustaceans: interior mutability", "Jon Gjengset", 5410, False,
-         False, date(2026, 12, 14)),
+         False, date(2026, 12, 8)),
+        ("fJ9rUzIMcZQ", "Bohemian Rhapsody", "Queen - Topic", 355, False, True,
+         date(2026, 12, 8)),
+        # The continuation page.
         ("dQw4w9WgXcQ", "Rick Astley - Never Gonna Give You Up (Official Video)", "Rick Astley",
-         213, False, False, date(2026, 12, 8)),
+         213, False, False, date(2026, 12, 7)),
+        ("Sh0rtVid004", "A third short clip", "", None, True, False, date(2026, 12, 6)),
         ("9bZkp7q19f0", "PSY - GANGNAM STYLE(강남스타일) M/V", "officialpsy", 253, False, False,
-         date(2025, 12, 20)),
-        ("kJQP7kiw5Fk", "Luis Fonsi - Despacito ft. Daddy Yankee", "Luis Fonsi", 282, False,
-         False, date(2024, 11, 3)),
-        ("OPf0YbXqDm0", "Mark Ronson - Uptown Funk (Official Video) ft. Bruno Mars",
-         "Mark Ronson", 271, False, False, None),
+         date(2026, 12, 6)),
     ]  # fmt: skip
-    assert entries[0].url == "https://www.youtube.com/watch?v=8KkKuTCFvzI"
-    assert entries[1].url == "https://www.youtube.com/shorts/tPEE9ZwTmy0"
+    assert entries[0].url == "https://www.youtube.com/shorts/tPEE9ZwTmy0"
+    assert entries[2].url == "https://www.youtube.com/watch?v=8KkKuTCFvzI"
 
 
 @pytest.mark.parametrize(
@@ -131,10 +134,17 @@ def test_days_follow_the_local_date_not_utc():
 
 
 @pytest.mark.parametrize(
-    ("now", "offset"),
-    [(NOW, 60), (datetime(2026, 7, 1, tzinfo=timezone(timedelta(hours=-4))), -240)],
+    ("now", "zone", "offset"),
+    [
+        (NOW, "Etc/GMT-1", 60),  # Etc/GMT names have the sign flipped
+        (datetime(2026, 7, 1, tzinfo=timezone(timedelta(hours=-4))), "Etc/GMT+4", -240),
+        (datetime(2026, 7, 1, tzinfo=UTC), "UTC", 0),
+        (datetime(2026, 7, 1, tzinfo=timezone(timedelta(hours=14))), "Etc/GMT-14", 840),
+        # No fixed-offset zone name for half hours: UTC days.
+        (datetime(2026, 7, 1, tzinfo=timezone(timedelta(hours=5, minutes=30))), "UTC", 0),
+    ],
 )
-def test_requests_english_and_the_local_utc_offset(now: datetime, offset: int):
+def test_requests_english_and_the_local_timezone(now: datetime, zone: str, offset: int):
     ytdlp = FakeYtDlp()
 
     list(session(ytdlp, now).watch_history())
@@ -147,16 +157,57 @@ def test_requests_english_and_the_local_utc_offset(now: datetime, offset: int):
         assert context is not None
         client = context["client"]
         assert client["hl"] == "en"
+        assert client["timeZone"] == zone
         assert client["utcOffsetMinutes"] == offset
-        assert client.get("timeZone") != "UTC"
+
+
+def test_half_hour_offset_resolves_days_in_utc():
+    # 02:00 in UTC+5:30 is still the day before in UTC, where the headers are then filed.
+    now = datetime(2026, 12, 16, 2, 0, tzinfo=timezone(timedelta(hours=5, minutes=30)))
+    ytdlp = FakeYtDlp(browse={"FEhistory": page(("Today", None))})
+
+    (entry,) = session(ytdlp, now).watch_history()
+
+    assert entry.watch_day == date(2026, 12, 15)
+
+
+def test_a_read_crossing_midnight_resolves_later_pages_against_the_new_day():
+    times = iter(
+        [datetime(2026, 12, 15, 23, 59, tzinfo=CET), datetime(2026, 12, 16, 0, 1, tzinfo=CET)]
+    )
+    response = page(("Today", None))
+    ytdlp = FakeYtDlp(
+        browse={
+            "FEhistory": {**response, "contents": recorded("history_page1.json")["contents"]},
+            PAGE_2_TOKEN: {
+                "responseContext": response["responseContext"],
+                "onResponseReceivedActions": [
+                    {
+                        "appendContinuationItemsAction": {
+                            "continuationItems": response["contents"][
+                                "twoColumnBrowseResultsRenderer"
+                            ]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"][
+                                "contents"
+                            ]
+                        }
+                    }
+                ],
+            },
+        }
+    )
+
+    entries = list(FirefoxSession(ydl_class=ytdlp, now=lambda: next(times)).watch_history())
+
+    assert entries[0].watch_day == date(2026, 12, 15)  # page one's "Today"
+    assert entries[-1].watch_day == date(2026, 12, 16)  # page two's "Today", after midnight
 
 
 def test_pages_lazily():
     ytdlp = FakeYtDlp()
 
-    first = list(islice(session(ytdlp).watch_history(), 5))  # all of page one
+    first = list(islice(session(ytdlp).watch_history(), 7))  # all of page one
 
-    assert len(first) == 5
+    assert len(first) == 7
     assert ytdlp.api_calls == [("browse", {"browseId": "FEhistory"})]
 
 
@@ -193,6 +244,14 @@ def test_unreadable_continuation_page_raises_unreadable():
 
     with pytest.raises(HistoryUnreadable):
         list(session(ytdlp).watch_history())
+
+
+def test_empty_watch_history_reads_as_empty():
+    # A new, cleared or paused history shows a message, as the logged-out page does.
+    response = recorded("history_logged_out.json")
+    response["responseContext"]["mainAppWebResponseContext"]["loggedOut"] = False
+
+    assert list(session(FakeYtDlp(browse={"FEhistory": response})).watch_history()) == []
 
 
 def test_logged_out_answer_raises_expired():

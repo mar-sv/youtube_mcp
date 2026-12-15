@@ -164,7 +164,7 @@ def recorded_history_pages() -> dict[str, Any]:
 
 async def test_imports_recorded_history_feed(make_server: MakeServer):
     ytdlp = FakeYtDlp()
-    now = datetime(2026, 12, 16, 9, 30, tzinfo=timezone(timedelta(hours=1)))
+    now = datetime(2026, 12, 15, 15, 30, tzinfo=timezone(timedelta(hours=1)))  # captured
     session = FirefoxSession(ydl_class=ytdlp, now=lambda: now)
 
     async with Client(make_server(session_=session)) as c:
@@ -178,8 +178,8 @@ async def test_imports_recorded_history_feed(make_server: MakeServer):
     assert ytdlp.params["cookiesfrombrowser"] == ("firefox",)
     assert ytdlp.params["quiet"] is True
     assert result.structured_content == {
-        "watch_history_added": 8,  # 9 entries, less the Music play
-        "watch_history_total": 8,
+        "watch_history_added": 9,  # 10 entries, less the Music play
+        "watch_history_total": 9,
         "liked_added": 0,
         "liked_removed": 0,
         "liked_total": 0,
@@ -191,20 +191,20 @@ async def test_imports_recorded_history_feed(make_server: MakeServer):
             "title": "Crust of Rust: async/await",
             "channel": "Jon Gjengset",
             "url": "https://www.youtube.com/watch?v=8KkKuTCFvzI",
-            "watched_on": "2026-12-16",
+            "watched_on": "2026-12-14",
         },
         {
             "id": "rQ55cwW6Kds",
             "title": "Rust for Rustaceans: interior mutability",
             "channel": "Jon Gjengset",
             "url": "https://www.youtube.com/watch?v=rQ55cwW6Kds",
-            "watched_on": "2026-12-14",
+            "watched_on": "2026-12-08",
         },
     ]
     assert short.structured_content is not None
     (item,) = short.structured_content["items"]
     assert item["url"] == "https://www.youtube.com/shorts/tPEE9ZwTmy0"
-    assert item["channel"] == ""
+    assert item["channel"] == "Shortest Channel"
     assert music.structured_content is not None
     assert music.structured_content["items"] == []
 

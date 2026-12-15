@@ -10,7 +10,6 @@
     {
      "tabRenderer": {
       "selected": true,
-      "tabIdentifier": "FEhistory",
       "content": {
        "sectionListRenderer": {
         "contents": [
@@ -21,15 +20,151 @@
              "lockupViewModel": {
               "contentImage": {
                "thumbnailViewModel": {
-                "image": {
-                 "sources": [
-                  {
-                   "url": "https://i.ytimg.com/vi/8KkKuTCFvzI/hqdefault.jpg",
-                   "width": 168,
-                   "height": 94
+                "overlays": [
+                 {
+                  "thumbnailBottomOverlayViewModel": {
+                   "badges": [
+                    {
+                     "thumbnailBadgeViewModel": {
+                      "text": "Shorts",
+                      "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT",
+                      "rendererContext": {}
+                     }
+                    }
+                   ]
                   }
-                 ]
+                 },
+                 {},
+                 {}
+                ]
+               }
+              },
+              "metadata": {
+               "lockupMetadataViewModel": {
+                "title": {
+                 "content": "Shortest video on YouTube"
                 },
+                "metadata": {
+                 "contentMetadataViewModel": {
+                  "metadataRows": [
+                   {
+                    "metadataParts": [
+                     {
+                      "text": {
+                       "content": "Shortest Channel"
+                      }
+                     },
+                     {
+                      "text": {
+                       "content": "1.2M views"
+                      }
+                     }
+                    ],
+                    "lockupContentMetadataRowExtension": {
+                     "contentType": "METADATA_ROW_CONTENT_TYPE_BYLINE"
+                    }
+                   }
+                  ],
+                  "delimiter": " • "
+                 }
+                }
+               }
+              },
+              "contentId": "tPEE9ZwTmy0",
+              "contentType": "LOCKUP_CONTENT_TYPE_SHORT",
+              "rendererContext": {
+               "commandContext": {
+                "onTap": {
+                 "innertubeCommand": {
+                  "commandMetadata": {
+                   "webCommandMetadata": {
+                    "url": "/shorts/tPEE9ZwTmy0",
+                    "webPageType": "WEB_PAGE_TYPE_SHORTS",
+                    "rootVe": 37414
+                   }
+                  },
+                  "reelWatchEndpoint": {
+                   "videoId": "tPEE9ZwTmy0"
+                  }
+                 }
+                }
+               }
+              }
+             }
+            }
+           ],
+           "header": {
+            "itemSectionHeaderRenderer": {
+             "title": {
+              "runs": [
+               {
+                "text": "Today"
+               }
+              ]
+             }
+            }
+           }
+          }
+         },
+         {
+          "itemSectionRenderer": {
+           "contents": [
+            {
+             "reelShelfRenderer": {
+              "title": {
+               "runs": [
+                {
+                 "text": "Shorts"
+                }
+               ]
+              },
+              "items": [
+               {
+                "shortsLockupViewModel": {
+                 "onTap": {
+                  "innertubeCommand": {
+                   "commandMetadata": {
+                    "webCommandMetadata": {
+                     "url": "/shorts/Sh0rtVid002",
+                     "webPageType": "WEB_PAGE_TYPE_SHORTS",
+                     "rootVe": 37414
+                    }
+                   },
+                   "reelWatchEndpoint": {
+                    "videoId": "Sh0rtVid002"
+                   }
+                  }
+                 },
+                 "indexInCollection": 0,
+                 "menuOnTapA11yLabel": "More actions",
+                 "overlayMetadata": {
+                  "primaryText": {
+                   "content": "A short clip"
+                  },
+                  "secondRow": {
+                   "metadataParts": [
+                    {
+                     "text": {
+                      "content": "1.2M views"
+                     }
+                    }
+                   ]
+                  }
+                 },
+                 "thumbnailViewModel": {
+                  "thumbnailViewModel": {}
+                 },
+                 "stackedFrameData": {},
+                 "titleTruncationStyle": "SHORTS_LOCKUP_TITLE_TRUNCATION_STYLE_UNKNOWN"
+                }
+               }
+              ]
+             }
+            },
+            {
+             "lockupViewModel": {
+              "contentImage": {
+               "thumbnailViewModel": {
                 "overlays": [
                  {
                   "thumbnailBottomOverlayViewModel": {
@@ -37,12 +172,15 @@
                     {
                      "thumbnailBadgeViewModel": {
                       "text": "3:34:33",
-                      "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT"
+                      "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT",
+                      "rendererContext": {}
                      }
                     }
                    ]
                   }
-                 }
+                 },
+                 {},
+                 {}
                 ]
                }
               },
@@ -60,17 +198,16 @@
                       "text": {
                        "content": "Jon Gjengset"
                       }
-                     }
-                    ]
-                   },
-                   {
-                    "metadataParts": [
+                     },
                      {
                       "text": {
-                       "content": "98K views"
+                       "content": "1.2M views"
                       }
                      }
-                    ]
+                    ],
+                    "lockupContentMetadataRowExtension": {
+                     "contentType": "METADATA_ROW_CONTENT_TYPE_BYLINE"
+                    }
                    }
                   ],
                   "delimiter": " • "
@@ -101,59 +238,267 @@
              }
             },
             {
-             "reelShelfRenderer": {
-              "title": {
-               "runs": [
-                {
-                 "text": "Shorts"
-                }
-               ]
-              },
-              "items": [
-               {
-                "shortsLockupViewModel": {
-                 "entityId": "shorts-shelf-item-tPEE9ZwTmy0",
-                 "accessibilityText": "Shortest video on YouTube, 12M views - play Short",
-                 "onTap": {
-                  "innertubeCommand": {
-                   "commandMetadata": {
-                    "webCommandMetadata": {
-                     "url": "/shorts/tPEE9ZwTmy0",
-                     "webPageType": "WEB_PAGE_TYPE_SHORTS",
-                     "rootVe": 37414
+             "lockupViewModel": {
+              "contentImage": {
+               "thumbnailViewModel": {
+                "overlays": [
+                 {
+                  "thumbnailBottomOverlayViewModel": {
+                   "badges": [
+                    {
+                     "thumbnailBadgeViewModel": {
+                      "text": "Shorts",
+                      "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT",
+                      "rendererContext": {}
+                     }
                     }
-                   },
-                   "reelWatchEndpoint": {
-                    "videoId": "tPEE9ZwTmy0"
-                   }
+                   ]
                   }
                  },
-                 "overlayMetadata": {
-                  "primaryText": {
-                   "content": "Shortest video on YouTube"
+                 {},
+                 {}
+                ]
+               }
+              },
+              "metadata": {
+               "lockupMetadataViewModel": {
+                "title": {
+                 "content": "Another short clip"
+                },
+                "metadata": {
+                 "contentMetadataViewModel": {
+                  "metadataRows": [
+                   {
+                    "metadataParts": [
+                     {
+                      "text": {
+                       "content": "TED"
+                      }
+                     },
+                     {
+                      "text": {
+                       "content": "1.2M views"
+                      }
+                     }
+                    ],
+                    "lockupContentMetadataRowExtension": {
+                     "contentType": "METADATA_ROW_CONTENT_TYPE_BYLINE"
+                    }
+                   }
+                  ],
+                  "delimiter": " • "
+                 }
+                }
+               }
+              },
+              "contentId": "Sh0rtVid003",
+              "contentType": "LOCKUP_CONTENT_TYPE_SHORT",
+              "rendererContext": {
+               "commandContext": {
+                "onTap": {
+                 "innertubeCommand": {
+                  "commandMetadata": {
+                   "webCommandMetadata": {
+                    "url": "/shorts/Sh0rtVid003",
+                    "webPageType": "WEB_PAGE_TYPE_SHORTS",
+                    "rootVe": 37414
+                   }
                   },
-                  "secondaryText": {
-                   "content": "12M views"
+                  "reelWatchEndpoint": {
+                   "videoId": "Sh0rtVid003"
                   }
                  }
                 }
                }
+              }
+             }
+            }
+           ],
+           "header": {
+            "itemSectionHeaderRenderer": {
+             "title": {
+              "runs": [
+               {
+                "text": "Yesterday"
+               }
               ]
+             }
+            }
+           }
+          }
+         },
+         {
+          "itemSectionRenderer": {
+           "contents": [
+            {
+             "lockupViewModel": {
+              "contentImage": {
+               "thumbnailViewModel": {
+                "overlays": [
+                 {
+                  "thumbnailBottomOverlayViewModel": {
+                   "badges": [
+                    {
+                     "thumbnailBadgeViewModel": {
+                      "text": "21:02",
+                      "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT",
+                      "rendererContext": {}
+                     }
+                    }
+                   ]
+                  }
+                 },
+                 {},
+                 {}
+                ]
+               }
+              },
+              "metadata": {
+               "lockupMetadataViewModel": {
+                "title": {
+                 "content": "Your body language may shape who you are"
+                },
+                "metadata": {
+                 "contentMetadataViewModel": {
+                  "metadataRows": [
+                   {
+                    "metadataParts": [
+                     {
+                      "text": {
+                       "content": "TED"
+                      }
+                     },
+                     {
+                      "text": {
+                       "content": "1.2M views"
+                      }
+                     }
+                    ],
+                    "lockupContentMetadataRowExtension": {
+                     "contentType": "METADATA_ROW_CONTENT_TYPE_BYLINE"
+                    }
+                   }
+                  ],
+                  "delimiter": " • "
+                 }
+                }
+               }
+              },
+              "contentId": "Ks-_Mh1QhMc",
+              "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+              "rendererContext": {
+               "commandContext": {
+                "onTap": {
+                 "innertubeCommand": {
+                  "commandMetadata": {
+                   "webCommandMetadata": {
+                    "url": "/watch?v=Ks-_Mh1QhMc",
+                    "webPageType": "WEB_PAGE_TYPE_WATCH",
+                    "rootVe": 3832
+                   }
+                  },
+                  "watchEndpoint": {
+                   "videoId": "Ks-_Mh1QhMc"
+                  }
+                 }
+                }
+               }
+              }
+             }
+            }
+           ],
+           "header": {
+            "itemSectionHeaderRenderer": {
+             "title": {
+              "simpleText": "Sunday"
+             }
+            }
+           }
+          }
+         },
+         {
+          "itemSectionRenderer": {
+           "contents": [
+            {
+             "lockupViewModel": {
+              "contentImage": {
+               "thumbnailViewModel": {
+                "overlays": [
+                 {
+                  "thumbnailBottomOverlayViewModel": {
+                   "badges": [
+                    {
+                     "thumbnailBadgeViewModel": {
+                      "text": "1:30:10",
+                      "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT",
+                      "rendererContext": {}
+                     }
+                    }
+                   ]
+                  }
+                 },
+                 {},
+                 {}
+                ]
+               }
+              },
+              "metadata": {
+               "lockupMetadataViewModel": {
+                "title": {
+                 "content": "Rust for Rustaceans: interior mutability"
+                },
+                "metadata": {
+                 "contentMetadataViewModel": {
+                  "metadataRows": [
+                   {
+                    "metadataParts": [
+                     {
+                      "text": {
+                       "content": "Jon Gjengset"
+                      }
+                     },
+                     {
+                      "text": {
+                       "content": "1.2M views"
+                      }
+                     }
+                    ],
+                    "lockupContentMetadataRowExtension": {
+                     "contentType": "METADATA_ROW_CONTENT_TYPE_BYLINE"
+                    }
+                   }
+                  ],
+                  "delimiter": " • "
+                 }
+                }
+               }
+              },
+              "contentId": "rQ55cwW6Kds",
+              "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+              "rendererContext": {
+               "commandContext": {
+                "onTap": {
+                 "innertubeCommand": {
+                  "commandMetadata": {
+                   "webCommandMetadata": {
+                    "url": "/watch?v=rQ55cwW6Kds",
+                    "webPageType": "WEB_PAGE_TYPE_WATCH",
+                    "rootVe": 3832
+                   }
+                  },
+                  "watchEndpoint": {
+                   "videoId": "rQ55cwW6Kds"
+                  }
+                 }
+                }
+               }
+              }
              }
             },
             {
              "lockupViewModel": {
               "contentImage": {
                "thumbnailViewModel": {
-                "image": {
-                 "sources": [
-                  {
-                   "url": "https://i.ytimg.com/vi/fJ9rUzIMcZQ/hqdefault.jpg",
-                   "width": 168,
-                   "height": 94
-                  }
-                 ]
-                },
                 "overlays": [
                  {
                   "thumbnailBottomOverlayViewModel": {
@@ -161,12 +506,15 @@
                     {
                      "thumbnailBadgeViewModel": {
                       "text": "5:55",
-                      "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT"
+                      "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT",
+                      "rendererContext": {}
                      }
                     }
                    ]
                   }
-                 }
+                 },
+                 {},
+                 {}
                 ]
                }
               },
@@ -184,17 +532,16 @@
                       "text": {
                        "content": "Queen - Topic"
                       }
-                     }
-                    ]
-                   },
-                   {
-                    "metadataParts": [
+                     },
                      {
                       "text": {
                        "content": "1.2M views"
                       }
                      }
-                    ]
+                    ],
+                    "lockupContentMetadataRowExtension": {
+                     "contentType": "METADATA_ROW_CONTENT_TYPE_BYLINE"
+                    }
                    }
                   ],
                   "delimiter": " • "
@@ -228,224 +575,7 @@
            "header": {
             "itemSectionHeaderRenderer": {
              "title": {
-              "runs": [
-               {
-                "text": "Today"
-               }
-              ]
-             }
-            }
-           }
-          }
-         },
-         {
-          "itemSectionRenderer": {
-           "contents": [
-            {
-             "lockupViewModel": {
-              "contentImage": {
-               "thumbnailViewModel": {
-                "image": {
-                 "sources": [
-                  {
-                   "url": "https://i.ytimg.com/vi/Ks-_Mh1QhMc/hqdefault.jpg",
-                   "width": 168,
-                   "height": 94
-                  }
-                 ]
-                },
-                "overlays": [
-                 {
-                  "thumbnailBottomOverlayViewModel": {
-                   "badges": [
-                    {
-                     "thumbnailBadgeViewModel": {
-                      "text": "21:02",
-                      "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT"
-                     }
-                    }
-                   ]
-                  }
-                 }
-                ]
-               }
-              },
-              "metadata": {
-               "lockupMetadataViewModel": {
-                "title": {
-                 "content": "Your body language may shape who you are"
-                },
-                "metadata": {
-                 "contentMetadataViewModel": {
-                  "metadataRows": [
-                   {
-                    "metadataParts": [
-                     {
-                      "text": {
-                       "content": "TED"
-                      }
-                     }
-                    ]
-                   },
-                   {
-                    "metadataParts": [
-                     {
-                      "text": {
-                       "content": "24M views"
-                      }
-                     }
-                    ]
-                   }
-                  ],
-                  "delimiter": " • "
-                 }
-                }
-               }
-              },
-              "contentId": "Ks-_Mh1QhMc",
-              "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
-              "rendererContext": {
-               "commandContext": {
-                "onTap": {
-                 "innertubeCommand": {
-                  "commandMetadata": {
-                   "webCommandMetadata": {
-                    "url": "/watch?v=Ks-_Mh1QhMc",
-                    "webPageType": "WEB_PAGE_TYPE_WATCH",
-                    "rootVe": 3832
-                   }
-                  },
-                  "watchEndpoint": {
-                   "videoId": "Ks-_Mh1QhMc"
-                  }
-                 }
-                }
-               }
-              }
-             }
-            },
-            {
-             "lockupViewModel": {
-              "metadata": {
-               "lockupMetadataViewModel": {
-                "title": {
-                 "content": "Not a video"
-                }
-               }
-              },
-              "contentId": "PLbadplaylist000000000000000000000",
-              "contentType": "LOCKUP_CONTENT_TYPE_PLAYLIST"
-             }
-            }
-           ],
-           "header": {
-            "itemSectionHeaderRenderer": {
-             "title": {
-              "runs": [
-               {
-                "text": "Yesterday"
-               }
-              ]
-             }
-            }
-           }
-          }
-         },
-         {
-          "itemSectionRenderer": {
-           "contents": [
-            {
-             "lockupViewModel": {
-              "contentImage": {
-               "thumbnailViewModel": {
-                "image": {
-                 "sources": [
-                  {
-                   "url": "https://i.ytimg.com/vi/rQ55cwW6Kds/hqdefault.jpg",
-                   "width": 168,
-                   "height": 94
-                  }
-                 ]
-                },
-                "overlays": [
-                 {
-                  "thumbnailBottomOverlayViewModel": {
-                   "badges": [
-                    {
-                     "thumbnailBadgeViewModel": {
-                      "text": "1:30:10",
-                      "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT"
-                     }
-                    }
-                   ]
-                  }
-                 }
-                ]
-               }
-              },
-              "metadata": {
-               "lockupMetadataViewModel": {
-                "title": {
-                 "content": "Rust for Rustaceans: interior mutability"
-                },
-                "metadata": {
-                 "contentMetadataViewModel": {
-                  "metadataRows": [
-                   {
-                    "metadataParts": [
-                     {
-                      "text": {
-                       "content": "Jon Gjengset"
-                      }
-                     }
-                    ]
-                   },
-                   {
-                    "metadataParts": [
-                     {
-                      "text": {
-                       "content": "1.2M views"
-                      }
-                     }
-                    ]
-                   }
-                  ],
-                  "delimiter": " • "
-                 }
-                }
-               }
-              },
-              "contentId": "rQ55cwW6Kds",
-              "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
-              "rendererContext": {
-               "commandContext": {
-                "onTap": {
-                 "innertubeCommand": {
-                  "commandMetadata": {
-                   "webCommandMetadata": {
-                    "url": "/watch?v=rQ55cwW6Kds",
-                    "webPageType": "WEB_PAGE_TYPE_WATCH",
-                    "rootVe": 3832
-                   }
-                  },
-                  "watchEndpoint": {
-                   "videoId": "rQ55cwW6Kds"
-                  }
-                 }
-                }
-               }
-              }
-             }
-            }
-           ],
-           "header": {
-            "itemSectionHeaderRenderer": {
-             "title": {
-              "runs": [
-               {
-                "text": "Monday"
-               }
-              ]
+              "simpleText": "Dec 8"
              }
             }
            }
@@ -469,6 +599,12 @@
           }
          }
         ]
+       }
+      },
+      "tabIdentifier": "FEhistory",
+      "accessibility": {
+       "accessibilityData": {
+        "label": "history"
        }
       }
      }

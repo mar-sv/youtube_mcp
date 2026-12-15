@@ -16,18 +16,18 @@ from youtube_mcp.session import FirefoxSession, HistoryEntry, SessionUnavailable
 pytestmark = pytest.mark.live
 
 
-def first_history_page(now: datetime | None = None) -> list[HistoryEntry]:
-    """The first FEhistory page's entries (a page holds well over 5), read with `now`."""
+def newest_history(count: int, now: datetime | None = None) -> list[HistoryEntry]:
+    """The newest `count` Watch history entries, read with the clock `now`."""
     profile = os.environ.get("YOUTUBE_MCP_FIREFOX_PROFILE") or None
     session = FirefoxSession(profile, now=lambda: now) if now else FirefoxSession(profile)
     try:
-        return list(islice(session.watch_history(), 5))
+        return list(islice(session.watch_history(), count))
     except SessionUnavailable as e:
         pytest.fail(str(e))
 
 
 def test_reads_the_first_watch_history_page():
-    entries = first_history_page()
+    entries = newest_history(20)
 
     assert entries, "Watch history is empty: is the Firefox session logged in?"
     for entry in entries:
@@ -44,15 +44,23 @@ def test_reads_the_first_watch_history_page():
     assert entries[0].watch_day in (today, today - timedelta(days=1)), entries[0].watch_day
 
 
-def test_watch_days_honour_the_requested_utc_offset():
-    """The same instant is a later day at UTC+14 than at UTC-12 (26 hours apart), so the
-    newest entry's Watch day differs only if YouTube files the history by our offset."""
-    ahead = first_history_page(datetime.now(timezone(timedelta(hours=14))))
-    behind = first_history_page(datetime.now(timezone(timedelta(hours=-12))))
+def test_watch_days_follow_the_requested_timezone():
+    """A video watched more than a week ago sits under a dated header ("Dec 8"), which
+    doesn't depend on our own clock. At UTC+14 and UTC-12 (26 hours apart) that date
+    differs only if YouTube files the history in the timezone we send."""
+    # Pages are full of Shorts: reach back past the relative headers (a week).
+    ahead = newest_history(400, datetime.now(timezone(timedelta(hours=14))))
+    behind = newest_history(400, datetime.now(timezone(timedelta(hours=-12))))
 
-    assert ahead[0].id == behind[0].id
-    assert ahead[0].watch_day and behind[0].watch_day
-    assert ahead[0].watch_day > behind[0].watch_day
+    dated = datetime.now(timezone(timedelta(hours=-12))).date() - timedelta(days=8)
+    ahead_days = {e.id: e.watch_day for e in ahead if e.watch_day and e.watch_day < dated}
+    moved = [
+        e.id
+        for e in behind
+        if e.id in ahead_days and e.watch_day and e.watch_day < ahead_days[e.id]
+    ]
+    assert ahead_days, "No entry over a week old in the newest 400: watch history too short"
+    assert moved, "Dated headers are the same at UTC+14 and UTC-12: timeZone ignored"
 
 
 def test_reads_the_newest_liked_videos():

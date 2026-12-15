@@ -3,7 +3,7 @@
 import logging
 import re
 from collections.abc import Callable, Generator, Iterator
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Protocol
 
 from pydantic import BaseModel
@@ -147,27 +147,26 @@ class FirefoxSession:
             raise
 
     def _history(self) -> Iterator[HistoryEntry]:
-        now = self._now()
-        offset = now.utcoffset() or timedelta()
         logger = _YtDlpLogger()
         with self._ydl_class(self._params(logger)) as ydl:
             youtube: Any = ydl.get_info_extractor("Youtube")
             youtube.initialize()
             if not youtube.is_authenticated:
                 raise SessionExpired()
-            context = youtube._extract_context()
-            # yt-dlp forces UTC; ask for local days instead, with English day headers.
-            context["client"].pop("timeZone", None)
-            context["client"].update(
-                {"hl": "en", "utcOffsetMinutes": offset // timedelta(minutes=1)}
-            )
             query: dict[str, Any] = {"browseId": "FEhistory"}
             day: date | None = None
             seen_tokens: set[str] = set()
             while True:
+                # Per page: a long read can cross midnight, which moves "Today".
+                zone, offset_minutes, today = _request_zone(self._now())
+                context = youtube._extract_context()
+                # yt-dlp forces UTC; ask for local days instead, with English day headers.
+                context["client"].update(
+                    {"hl": "en", "timeZone": zone, "utcOffsetMinutes": offset_minutes}
+                )
                 response = youtube._call_api("browse", query, "FEhistory", context=context)
                 logger.raise_if_cookies_rejected()
-                history_page = _history_page(response, now.date(), day)
+                history_page = _history_page(response, today, day)
                 yield from history_page.entries
                 token = history_page.continuation
                 if not token or token in seen_tokens:
@@ -232,7 +231,7 @@ class FirefoxSession:
         }
 
     def _feed(self, feed: str, check_login: bool) -> Iterator[dict[str, Any]]:
-        """The flat entries of a yt-dlp feed keyword such as ':ythis', fetched lazily."""
+        """The flat entries of a yt-dlp feed keyword such as ':ytfav', fetched lazily."""
         logger = _YtDlpLogger()
         with self._ydl_class(self._params(logger)) as ydl:
             # yt-dlp's login test: LOGIN_INFO and a SAPISID cookie for youtube.com.
@@ -335,6 +334,18 @@ def _is_shorts_command(command: Any) -> bool:
     )
 
 
+def _request_zone(now: datetime) -> tuple[str, int, date]:
+    """The timezone to request the Watch history in, its UTC offset in minutes, and today
+    there. YouTube files the history by the IANA `timeZone` (it ignores utcOffsetMinutes),
+    and Python can't name the local zone portably, so a whole-hour local offset is sent as
+    its fixed-offset zone ("Etc/GMT-1" is UTC+1). Other offsets fall back to UTC days."""
+    offset = now.utcoffset() or timedelta()
+    hours, rest = divmod(offset, timedelta(hours=1))
+    if rest or not -12 <= hours <= 14:
+        return "UTC", 0, now.astimezone(UTC).date()
+    return ("UTC" if hours == 0 else f"Etc/GMT{-hours:+d}"), hours * 60, now.date()
+
+
 class _HistoryPage(BaseModel):
     entries: list[HistoryEntry]
     continuation: str | None
@@ -347,7 +358,7 @@ def _history_page(response: Any, today: date, day: date | None) -> _HistoryPage:
 
     `day` is the Watch day a headerless first section continues. Raises SessionExpired for
     a logged-out answer, and HistoryUnreadable when the page has neither an entry nor a
-    continuation.
+    continuation, unless it shows a message instead (an empty or paused Watch history).
     """
     context = _get(response, "responseContext", "mainAppWebResponseContext")
     if isinstance(context, dict) and context.get("loggedOut"):
@@ -365,6 +376,7 @@ def _history_page(response: Any, today: date, day: date | None) -> _HistoryPage:
         ]
     entries: list[HistoryEntry] = []
     continuation: str | None = None
+    message = False
     for item in items if isinstance(items, list) else []:
         token = _get(item, "continuationItemRenderer", "continuationEndpoint",
                      "continuationCommand", "token")  # fmt: skip
@@ -378,7 +390,12 @@ def _history_page(response: Any, today: date, day: date | None) -> _HistoryPage:
             day = watch_day(_text(header), today)
         for video in _history_videos(section.get("contents")):
             entries.append(video.model_copy(update={"watch_day": day}))
-    if not entries and not continuation:
+        contents = section.get("contents")
+        message = message or any(
+            isinstance(c, dict) and "messageRenderer" in c
+            for c in (contents if isinstance(contents, list) else [])
+        )
+    if not entries and not continuation and not message:
         raise HistoryUnreadable()
     return _HistoryPage(entries=entries, continuation=continuation, last_day=day)
 
@@ -403,14 +420,18 @@ def _history_videos(items: Any) -> Iterator[HistoryEntry]:
             yield from _history_videos(value)
 
 
+_VIDEO_LOCKUPS = ("LOCKUP_CONTENT_TYPE_VIDEO", "LOCKUP_CONTENT_TYPE_SHORT")
+
+
 def _lockup_entry(lockup: dict[str, Any]) -> HistoryEntry | None:
     video_id = lockup.get("contentId")
-    if lockup.get("contentType") != "LOCKUP_CONTENT_TYPE_VIDEO" or not (
+    content_type = lockup.get("contentType")
+    if content_type not in _VIDEO_LOCKUPS or not (
         isinstance(video_id, str) and _ID.fullmatch(video_id)
     ):
         return None
     command = _get(lockup, "rendererContext", "commandContext", "onTap", "innertubeCommand")
-    short = _is_shorts_command(command)
+    short = content_type == "LOCKUP_CONTENT_TYPE_SHORT" or _is_shorts_command(command)
     meta = _get(lockup, "metadata", "lockupMetadataViewModel")
     rows = _get(meta, "metadata", "contentMetadataViewModel", "metadataRows")
     channel = _text(_get(_get(_get(rows, 0, "metadataParts"), 0), "text"))
@@ -428,6 +449,7 @@ def _shorts_entry(lockup: dict[str, Any]) -> HistoryEntry | None:
     if not (isinstance(video_id, str) and _ID.fullmatch(video_id)):
         return None
     title = _text(_get(lockup, "overlayMetadata", "primaryText"))
+    # Shorts shelf items don't name their channel.
     return _entry(video_id, title=title, channel="", duration_seconds=None, short=True)
 
 

@@ -7,7 +7,6 @@
  "onResponseReceivedActions": [
   {
    "appendContinuationItemsAction": {
-    "targetId": "browse-feedFEhistory",
     "continuationItems": [
      {
       "itemSectionRenderer": {
@@ -16,15 +15,6 @@
          "lockupViewModel": {
           "contentImage": {
            "thumbnailViewModel": {
-            "image": {
-             "sources": [
-              {
-               "url": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
-               "width": 168,
-               "height": 94
-              }
-             ]
-            },
             "overlays": [
              {
               "thumbnailBottomOverlayViewModel": {
@@ -32,12 +22,15 @@
                 {
                  "thumbnailBadgeViewModel": {
                   "text": "3:33",
-                  "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT"
+                  "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT",
+                  "rendererContext": {}
                  }
                 }
                ]
               }
-             }
+             },
+             {},
+             {}
             ]
            }
           },
@@ -55,17 +48,16 @@
                   "text": {
                    "content": "Rick Astley"
                   }
-                 }
-                ]
-               },
-               {
-                "metadataParts": [
+                 },
                  {
                   "text": {
                    "content": "1.2M views"
                   }
                  }
-                ]
+                ],
+                "lockupContentMetadataRowExtension": {
+                 "contentType": "METADATA_ROW_CONTENT_TYPE_BYLINE"
+                }
                }
               ],
               "delimiter": " • "
@@ -99,11 +91,7 @@
        "header": {
         "itemSectionHeaderRenderer": {
          "title": {
-          "runs": [
-           {
-            "text": "Dec 8"
-           }
-          ]
+          "simpleText": "Dec 7"
          }
         }
        }
@@ -113,18 +101,61 @@
       "itemSectionRenderer": {
        "contents": [
         {
+         "reelShelfRenderer": {
+          "title": {
+           "runs": [
+            {
+             "text": "Shorts"
+            }
+           ]
+          },
+          "items": [
+           {
+            "shortsLockupViewModel": {
+             "onTap": {
+              "innertubeCommand": {
+               "commandMetadata": {
+                "webCommandMetadata": {
+                 "url": "/shorts/Sh0rtVid004",
+                 "webPageType": "WEB_PAGE_TYPE_SHORTS",
+                 "rootVe": 37414
+                }
+               },
+               "reelWatchEndpoint": {
+                "videoId": "Sh0rtVid004"
+               }
+              }
+             },
+             "indexInCollection": 0,
+             "menuOnTapA11yLabel": "More actions",
+             "overlayMetadata": {
+              "primaryText": {
+               "content": "A third short clip"
+              },
+              "secondRow": {
+               "metadataParts": [
+                {
+                 "text": {
+                  "content": "1.2M views"
+                 }
+                }
+               ]
+              }
+             },
+             "thumbnailViewModel": {
+              "thumbnailViewModel": {}
+             },
+             "stackedFrameData": {},
+             "titleTruncationStyle": "SHORTS_LOCKUP_TITLE_TRUNCATION_STYLE_UNKNOWN"
+            }
+           }
+          ]
+         }
+        },
+        {
          "lockupViewModel": {
           "contentImage": {
            "thumbnailViewModel": {
-            "image": {
-             "sources": [
-              {
-               "url": "https://i.ytimg.com/vi/9bZkp7q19f0/hqdefault.jpg",
-               "width": 168,
-               "height": 94
-              }
-             ]
-            },
             "overlays": [
              {
               "thumbnailBottomOverlayViewModel": {
@@ -132,12 +163,15 @@
                 {
                  "thumbnailBadgeViewModel": {
                   "text": "4:13",
-                  "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT"
+                  "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT",
+                  "rendererContext": {}
                  }
                 }
                ]
               }
-             }
+             },
+             {},
+             {}
             ]
            }
           },
@@ -155,17 +189,16 @@
                   "text": {
                    "content": "officialpsy"
                   }
-                 }
-                ]
-               },
-               {
-                "metadataParts": [
+                 },
                  {
                   "text": {
                    "content": "1.2M views"
                   }
                  }
-                ]
+                ],
+                "lockupContentMetadataRowExtension": {
+                 "contentType": "METADATA_ROW_CONTENT_TYPE_BYLINE"
+                }
                }
               ],
               "delimiter": " • "
@@ -199,217 +232,14 @@
        "header": {
         "itemSectionHeaderRenderer": {
          "title": {
-          "runs": [
-           {
-            "text": "Dec 20"
-           }
-          ]
-         }
-        }
-       }
-      }
-     },
-     {
-      "itemSectionRenderer": {
-       "contents": [
-        {
-         "lockupViewModel": {
-          "contentImage": {
-           "thumbnailViewModel": {
-            "image": {
-             "sources": [
-              {
-               "url": "https://i.ytimg.com/vi/kJQP7kiw5Fk/hqdefault.jpg",
-               "width": 168,
-               "height": 94
-              }
-             ]
-            },
-            "overlays": [
-             {
-              "thumbnailBottomOverlayViewModel": {
-               "badges": [
-                {
-                 "thumbnailBadgeViewModel": {
-                  "text": "4:42",
-                  "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT"
-                 }
-                }
-               ]
-              }
-             }
-            ]
-           }
-          },
-          "metadata": {
-           "lockupMetadataViewModel": {
-            "title": {
-             "content": "Luis Fonsi - Despacito ft. Daddy Yankee"
-            },
-            "metadata": {
-             "contentMetadataViewModel": {
-              "metadataRows": [
-               {
-                "metadataParts": [
-                 {
-                  "text": {
-                   "content": "Luis Fonsi"
-                  }
-                 }
-                ]
-               },
-               {
-                "metadataParts": [
-                 {
-                  "text": {
-                   "content": "1.2M views"
-                  }
-                 }
-                ]
-               }
-              ],
-              "delimiter": " • "
-             }
-            }
-           }
-          },
-          "contentId": "kJQP7kiw5Fk",
-          "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
-          "rendererContext": {
-           "commandContext": {
-            "onTap": {
-             "innertubeCommand": {
-              "commandMetadata": {
-               "webCommandMetadata": {
-                "url": "/watch?v=kJQP7kiw5Fk",
-                "webPageType": "WEB_PAGE_TYPE_WATCH",
-                "rootVe": 3832
-               }
-              },
-              "watchEndpoint": {
-               "videoId": "kJQP7kiw5Fk"
-              }
-             }
-            }
-           }
-          }
-         }
-        }
-       ],
-       "header": {
-        "itemSectionHeaderRenderer": {
-         "title": {
-          "runs": [
-           {
-            "text": "Nov 3, 2024"
-           }
-          ]
-         }
-        }
-       }
-      }
-     },
-     {
-      "itemSectionRenderer": {
-       "contents": [
-        {
-         "lockupViewModel": {
-          "contentImage": {
-           "thumbnailViewModel": {
-            "image": {
-             "sources": [
-              {
-               "url": "https://i.ytimg.com/vi/OPf0YbXqDm0/hqdefault.jpg",
-               "width": 168,
-               "height": 94
-              }
-             ]
-            },
-            "overlays": [
-             {
-              "thumbnailBottomOverlayViewModel": {
-               "badges": [
-                {
-                 "thumbnailBadgeViewModel": {
-                  "text": "4:31",
-                  "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT"
-                 }
-                }
-               ]
-              }
-             }
-            ]
-           }
-          },
-          "metadata": {
-           "lockupMetadataViewModel": {
-            "title": {
-             "content": "Mark Ronson - Uptown Funk (Official Video) ft. Bruno Mars"
-            },
-            "metadata": {
-             "contentMetadataViewModel": {
-              "metadataRows": [
-               {
-                "metadataParts": [
-                 {
-                  "text": {
-                   "content": "Mark Ronson"
-                  }
-                 }
-                ]
-               },
-               {
-                "metadataParts": [
-                 {
-                  "text": {
-                   "content": "1.2M views"
-                  }
-                 }
-                ]
-               }
-              ],
-              "delimiter": " • "
-             }
-            }
-           }
-          },
-          "contentId": "OPf0YbXqDm0",
-          "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
-          "rendererContext": {
-           "commandContext": {
-            "onTap": {
-             "innertubeCommand": {
-              "commandMetadata": {
-               "webCommandMetadata": {
-                "url": "/watch?v=OPf0YbXqDm0",
-                "webPageType": "WEB_PAGE_TYPE_WATCH",
-                "rootVe": 3832
-               }
-              },
-              "watchEndpoint": {
-               "videoId": "OPf0YbXqDm0"
-              }
-             }
-            }
-           }
-          }
-         }
-        }
-       ],
-       "header": {
-        "itemSectionHeaderRenderer": {
-         "title": {
-          "runs": [
-           {
-            "text": "Last week"
-           }
-          ]
+          "simpleText": "Dec 6"
          }
         }
        }
       }
      }
-    ]
+    ],
+    "targetId": "browse-feedFEhistory"
    }
   }
  ]
