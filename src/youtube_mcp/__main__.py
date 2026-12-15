@@ -22,7 +22,7 @@ def main() -> None:
     )
     server = create_server(
         store=Store(default_path()),
-        session=FirefoxSession(),
+        session=FirefoxSession(os.environ.get("YOUTUBE_MCP_FIREFOX_PROFILE") or None),
         data_api=HttpDataApi(os.environ.get("YOUTUBE_API_KEY")),
         clock=lambda: datetime.now(UTC),
     )

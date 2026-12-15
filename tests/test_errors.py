@@ -5,7 +5,7 @@ from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
 
 from tests.fakes import FakeDataApi
-from youtube_mcp.data_api import ApiKeyInvalid, ApiKeyMissing, QuotaExceeded
+from youtube_mcp.data_api import ApiKeyInvalid, ApiKeyMissing, DataApiError, QuotaExceeded
 
 
 @pytest.mark.parametrize(
@@ -17,9 +17,9 @@ from youtube_mcp.data_api import ApiKeyInvalid, ApiKeyMissing, QuotaExceeded
     ],
 )
 async def test_data_api_setup_errors_say_how_to_fix(
-    make_server: Callable[..., FastMCP], error: Exception, hint: str
+    make_server: Callable[..., FastMCP], error: DataApiError, hint: str
 ):
-    async with Client(make_server(FakeDataApi(error=error))) as c:  # type: ignore[arg-type]
+    async with Client(make_server(FakeDataApi(error=error))) as c:
         with pytest.raises(ToolError, match=hint) as raised:
             await c.call_tool("get_video", {"id_or_url": "dQw4w9WgXcQ"})
 

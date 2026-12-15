@@ -1,8 +1,10 @@
 """Fakes for the external adapters, used by tests through the MCP interface."""
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from datetime import UTC, datetime, timedelta
 
 from youtube_mcp.data_api import DataApiError, VideoDetails
+from youtube_mcp.session import HistoryEntry, SessionExpired
 
 
 class FakeDataApi:
@@ -21,7 +23,49 @@ class FakeDataApi:
 
 
 class FakeSession:
-    """YouTube session adapter placeholder; later tickets add behaviour."""
+    """In-memory YouTube session. `history` is the Watch history feed, newest first."""
+
+    def __init__(self, history: Iterable[HistoryEntry] = ()):
+        self.history = list(history)
+        self.expired = False
+        self.history_reads = 0
+        self.entries_read = 0
+
+    def watch(self, *entries: HistoryEntry) -> None:
+        """Put entries at the top of the feed, as watching them would."""
+        self.history[:0] = entries
+
+    def watch_history(self) -> Iterator[HistoryEntry]:
+        self.history_reads += 1
+        if self.expired:
+            raise SessionExpired()
+        for entry in self.history:
+            self.entries_read += 1
+            yield entry
+
+
+class FakeClock:
+    def __init__(self, now: datetime = datetime(2026, 1, 1, tzinfo=UTC)):
+        self.now = now
+
+    def __call__(self) -> datetime:
+        return self.now
+
+    def advance(self, **delta: float) -> None:
+        self.now += timedelta(**delta)
+
+
+def entry(
+    id: str, title: str, channel: str = "Some Channel", *, music_play: bool = False
+) -> HistoryEntry:
+    return HistoryEntry(
+        id=id,
+        title=title,
+        channel=channel,
+        url=f"https://www.youtube.com/watch?v={id}",
+        duration_seconds=600,
+        music_play=music_play,
+    )
 
 
 RICK = VideoDetails(

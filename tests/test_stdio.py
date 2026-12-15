@@ -22,7 +22,7 @@ MESSAGES = [
 ]
 
 
-def test_stdout_is_pure_json_rpc_and_lists_get_video(tmp_path: Path):
+def test_stdout_is_pure_json_rpc_and_lists_tools(tmp_path: Path):
     env = {**os.environ, "USERPROFILE": str(tmp_path), "HOME": str(tmp_path)}
     env.pop("YOUTUBE_API_KEY", None)
     stdin = "".join(json.dumps(m) + "\n" for m in MESSAGES)
@@ -40,5 +40,5 @@ def test_stdout_is_pure_json_rpc_and_lists_get_video(tmp_path: Path):
     responses = [json.loads(line) for line in lines]  # fails on any stray output
     assert all(r.get("jsonrpc") == "2.0" for r in responses)
     tools = next(r for r in responses if r.get("id") == 2)["result"]["tools"]
-    assert [t["name"] for t in tools] == ["get_video"]
+    assert {t["name"] for t in tools} == {"get_video", "refresh", "search_history"}
     assert (tmp_path / ".youtube_mcp" / "youtube_mcp.db").exists()
