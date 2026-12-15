@@ -40,7 +40,7 @@ class Video(BaseModel):
     channel: str
     tags: list[str]
     description: str
-    duration_seconds: int
+    duration_seconds: int | None
     url: str
 
     @classmethod

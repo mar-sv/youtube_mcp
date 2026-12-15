@@ -15,7 +15,8 @@ class VideoDetails(BaseModel):
     channel: str
     tags: list[str]
     description: str
-    duration_seconds: int
+    duration_seconds: int | None
+    """None when unknown, e.g. for live streams."""
 
     @property
     def url(self) -> str:
@@ -78,13 +79,16 @@ _KEY_REASONS = {
 _DURATION = re.compile(r"P(?:(?P<d>\d+)D)?(?:T(?:(?P<h>\d+)H)?(?:(?P<m>\d+)M)?(?:(?P<s>\d+)S)?)?")
 
 
-def parse_duration(iso: str) -> int:
-    """Seconds in an ISO 8601 duration such as PT1H2M3S; 0 if unparseable."""
+def parse_duration(iso: str) -> int | None:
+    """Seconds in an ISO 8601 duration such as PT1H2M3S.
+
+    None if unparseable or zero: live streams and premieres report P0D.
+    """
     match = _DURATION.fullmatch(iso)
     if not match:
-        return 0
+        return None
     d, h, m, s = (int(match[g] or 0) for g in "dhms")
-    return ((d * 24 + h) * 60 + m) * 60 + s
+    return ((d * 24 + h) * 60 + m) * 60 + s or None
 
 
 class HttpDataApi:

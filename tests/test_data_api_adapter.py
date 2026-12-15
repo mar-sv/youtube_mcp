@@ -98,3 +98,15 @@ def test_batches_video_ids_fifty_per_request():
     api.get_videos([f"id{n:09d}" for n in range(120)])
 
     assert [len(r.url.params["id"].split(",")) for r in seen] == [50, 50, 20]
+
+
+@pytest.mark.parametrize("video_id", ["liveStream1", "oddDuration"])
+async def test_live_or_unparseable_duration_is_unknown_not_zero(
+    make_server: Callable[..., FastMCP], video_id: str
+):
+    api = HttpDataApi("k3y", transport=replay(200, "videos_list.json", []))
+
+    result = await get_video(make_server(api), video_id)
+
+    assert result.structured_content is not None
+    assert result.structured_content["duration_seconds"] is None
