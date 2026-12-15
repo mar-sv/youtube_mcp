@@ -20,6 +20,9 @@ file at `~/.youtube_mcp/youtube_mcp.db`.
 Your Watch history, Liked videos, home feed and Up next all come from your logged-in YouTube
 session in Firefox (see `docs/adr/0001-firefox-cookies-as-history-source.md`). YouTube Music plays
 are left out of the Watch history. Video details and searches use the YouTube Data API.
+The Watch history is read from YouTube's internal history page (see
+`docs/adr/0002-watch-history-from-internal-browse-api.md`), in English and your computer's timezone,
+so Watch days are your local days.
 
 - **First refresh** imports all the Watch history and Liked videos YouTube shows. With years of
   history this can take minutes, and it runs inside whichever call triggers it (usually the first
@@ -39,6 +42,8 @@ are left out of the Watch history. Video details and searches use the YouTube Da
 - Incremental refresh stops after 20 consecutive already-stored entries. If, between two
   refreshes, you watch something new and then rewatch 20 or more stored videos, the new videos
   below them are missed.
+- A YouTube layout change makes the Watch history unreadable until youtube_mcp's parser is fixed:
+  `refresh` fails with a message, and the other tools serve stored data with a notice.
 - Live tests against YouTube are opt-in (`uv run pytest -m live`); the default suite runs offline.
 
 ## Setup

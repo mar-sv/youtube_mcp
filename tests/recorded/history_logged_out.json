@@ -1,0 +1,78 @@
+{
+ "responseContext": {
+  "mainAppWebResponseContext": {
+   "loggedOut": true
+  }
+ },
+ "contents": {
+  "twoColumnBrowseResultsRenderer": {
+   "tabs": [
+    {
+     "tabRenderer": {
+      "selected": true,
+      "content": {
+       "sectionListRenderer": {
+        "contents": [
+         {
+          "itemSectionRenderer": {
+           "contents": [
+            {
+             "messageRenderer": {
+              "text": {
+               "runs": [
+                {
+                 "text": "Keep track of what you watch"
+                }
+               ]
+              },
+              "icon": {
+               "iconType": "WATCH_HISTORY"
+              },
+              "subtext": {
+               "messageSubtextRenderer": {
+                "text": {
+                 "runs": [
+                  {
+                   "text": "Watch history isn't viewable when signed out."
+                  },
+                  {
+                   "text": " "
+                  },
+                  {
+                   "text": "Learn more",
+                   "navigationEndpoint": {
+                    "clickTrackingParams": "CBIQljsYACITCOrYvNvN1ZgDFZAbYAId774IfcoBBDXIT1c=",
+                    "commandMetadata": {
+                     "webCommandMetadata": {
+                      "url": "https://support.google.com/youtube/answer/95725?hl=en",
+                      "webPageType": "WEB_PAGE_TYPE_UNKNOWN",
+                      "rootVe": 83769
+                     }
+                    },
+                    "urlEndpoint": {
+                     "url": "https://support.google.com/youtube/answer/95725?hl=en"
+                    }
+                   }
+                  }
+                 ]
+                }
+               }
+              },
+              "style": {
+               "value": "RENDER_STYLE_EMPTY_STATE"
+              }
+             }
+            }
+           ]
+          }
+         }
+        ]
+       }
+      },
+      "tabIdentifier": "FEhistory"
+     }
+    }
+   ]
+  }
+ }
+}

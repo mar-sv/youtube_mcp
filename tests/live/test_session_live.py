@@ -6,28 +6,53 @@ Opt-in and excluded from the default run. Needs a Firefox profile logged into Yo
 """
 
 import os
+from datetime import datetime, timedelta, timezone
 from itertools import islice
 
 import pytest
 
-from youtube_mcp.session import FirefoxSession, SessionUnavailable
+from youtube_mcp.session import FirefoxSession, HistoryEntry, SessionUnavailable
 
 pytestmark = pytest.mark.live
 
 
-def test_reads_the_newest_watch_history_entries():
-    session = FirefoxSession(os.environ.get("YOUTUBE_MCP_FIREFOX_PROFILE") or None)
-
+def first_history_page(now: datetime | None = None) -> list[HistoryEntry]:
+    """The first FEhistory page's entries (a page holds well over 5), read with `now`."""
+    profile = os.environ.get("YOUTUBE_MCP_FIREFOX_PROFILE") or None
+    session = FirefoxSession(profile, now=lambda: now) if now else FirefoxSession(profile)
     try:
-        entries = list(islice(session.watch_history(), 5))
+        return list(islice(session.watch_history(), 5))
     except SessionUnavailable as e:
         pytest.fail(str(e))
+
+
+def test_reads_the_first_watch_history_page():
+    entries = first_history_page()
 
     assert entries, "Watch history is empty: is the Firefox session logged in?"
     for entry in entries:
         assert len(entry.id) == 11
         assert entry.title
         assert entry.url.startswith("https://www.youtube.com/")
+    videos = [e for e in entries if not e.short]
+    assert any(e.channel for e in videos), "No Watch history video has a channel"
+    days = [e.watch_day for e in entries if e.watch_day]
+    assert days, "No Watch day resolved from the day headers"
+    today = datetime.now().astimezone().date()
+    assert all(d <= today for d in days), days
+    # Watch something first for a "Today"/"Yesterday" header to show up.
+    assert entries[0].watch_day in (today, today - timedelta(days=1)), entries[0].watch_day
+
+
+def test_watch_days_honour_the_requested_utc_offset():
+    """The same instant is a later day at UTC+14 than at UTC-12 (26 hours apart), so the
+    newest entry's Watch day differs only if YouTube files the history by our offset."""
+    ahead = first_history_page(datetime.now(timezone(timedelta(hours=14))))
+    behind = first_history_page(datetime.now(timezone(timedelta(hours=-12))))
+
+    assert ahead[0].id == behind[0].id
+    assert ahead[0].watch_day and behind[0].watch_day
+    assert ahead[0].watch_day > behind[0].watch_day
 
 
 def test_reads_the_newest_liked_videos():
