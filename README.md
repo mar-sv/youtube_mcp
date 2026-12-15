@@ -8,23 +8,38 @@ file at `~/.youtube_mcp/youtube_mcp.db`.
 
 | Tool | What it does |
 |---|---|
+| `get_taste_profile()` | Top channels and topics from your Watch history and Liked videos, weighted towards recent viewing. Call it first when asking for suggestions. |
+| `search_youtube(query, include_seen=false, include_shorts=false, limit=10)` | YouTube search (Data API, 100 quota units per call). Seen videos and Shorts left out unless asked for. |
+| `get_up_next(video, include_seen=false, include_shorts=false, limit=10)` | YouTube's personalised Up next list for a video. Falls back to a search for its title and channel (100 units) when Up next can't be read. |
+| `get_home_feed(include_seen=false, include_shorts=false, limit=10)` | Your YouTube home feed, top first. Seen videos and Shorts left out unless asked for. |
 | `get_video(id_or_url)` | Title, channel, tags, description, duration and URL for a video ID or watch / youtu.be / shorts URL. Cached locally. |
-| `search_history(query, limit=10)` | Keyword search over your Watch history (titles and channels). Works offline from the Store. |
-| `refresh()` | Fetch new Watch history entries now. Tools that read your history already do this when it is over an hour old. |
+| `search_history(query, limit=10)` | Keyword search over your Watch history (titles and channels), Shorts included. Works offline from the Store. |
+| `get_liked(limit=10)` | Your Liked videos, most recently liked first, Shorts left out. Works offline from the Store. |
+| `refresh()` | Fetch new Watch history entries and replace the stored Liked videos with the current ones now (videos no longer liked are dropped). Tools that read your Taste signals already do this when they are over an hour old. |
 
-Your Watch history comes from your logged-in YouTube session in Firefox (see
-`docs/adr/0001-firefox-cookies-as-history-source.md`). YouTube Music plays are left out.
+Your Watch history, Liked videos, home feed and Up next all come from your logged-in YouTube
+session in Firefox (see `docs/adr/0001-firefox-cookies-as-history-source.md`). YouTube Music plays
+are left out of the Watch history. Video details and searches use the YouTube Data API.
 
-- **First refresh** imports all the history YouTube shows. With years of history this can take
-  minutes, and it runs inside whichever call triggers it (usually the first `search_history`), so
-  consider calling `refresh` once right after setup.
+- **First refresh** imports all the Watch history and Liked videos YouTube shows. With years of
+  history this can take minutes, and it runs inside whichever call triggers it (usually the first
+  `get_taste_profile`), so consider calling `refresh` once right after setup.
 - **Later refreshes** stop after 20 videos in a row that are already stored (about one feed page),
   not at the first stored one: a rewatch puts an old video on top of the feed, above videos watched
   since the last refresh, and stopping there would lose them. Rewatched videos move to the top.
 - `watched_at` is when a refresh first saw the entry (or saw it rewatched); YouTube's feed carries
   no watch time, so everything from the first import shares the import time.
+- Each refresh replaces the stored Liked videos with the whole Liked videos feed, so unliked
+  videos disappear.
 - If an automatic refresh fails (for example an expired session), tools serve stored data with a
-  notice and wait 5 minutes before trying again.
+  notice and wait 5 minutes before trying again. `get_up_next` falls back to a search instead.
+
+### Known limitations
+
+- Incremental refresh stops after 20 consecutive already-stored entries. If, between two
+  refreshes, you watch something new and then rewatch 20 or more stored videos, the new videos
+  below them are missed.
+- Live tests against YouTube are opt-in (`uv run pytest -m live`); the default suite runs offline.
 
 ## Setup
 
@@ -36,9 +51,9 @@ Needs [uv](https://docs.astral.sh/uv/). Clone the repo, then `uv sync`.
 2. **APIs & Services → Library** → search "YouTube Data API v3" → **Enable**.
 3. **APIs & Services → Credentials → Create credentials → API key**.
 4. Optional but recommended: **Edit API key → API restrictions → Restrict key → YouTube Data API v3**.
-5. Put the key in the server's `env` as `YOUTUBE_API_KEY` (below). The free quota is 10,000 units/day; video details cost 1 unit per 50 videos and are cached.
+5. Put the key in the server's `env` as `YOUTUBE_API_KEY` (below). The free quota is 10,000 units/day; video details cost 1 unit per 50 videos and are cached; each search costs 100 units (`search_youtube`, and `get_up_next` when it falls back to search).
 
-### Set up Firefox (for your Watch history)
+### Set up Firefox (for your Watch history, Liked videos, home feed and Up next)
 
 1. Install [Firefox](https://www.firefox.com/). A dedicated profile is recommended
    (`about:profiles` → **Create a New Profile**), but the default profile works too.
@@ -50,7 +65,9 @@ Needs [uv](https://docs.astral.sh/uv/). Clone the repo, then `uv sync`.
    server's `env` to the profile's name or folder path (as shown in `about:profiles`).
 
 If a tool says to "open Firefox and visit YouTube", the session has expired: open that profile,
-visit youtube.com (log in again if asked), then retry. Stored history keeps working meanwhile.
+visit youtube.com (log in again if asked), then retry. Stored Watch history and Liked videos keep
+working meanwhile (`search_history`, `get_liked`, `get_taste_profile`); `get_home_feed` needs the
+session, and `get_up_next` falls back to search.
 If it says it "could not read YouTube cookies", Firefox or the profile wasn't found: check
 `YOUTUBE_MCP_FIREFOX_PROFILE`.
 
