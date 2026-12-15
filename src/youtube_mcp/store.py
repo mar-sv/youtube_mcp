@@ -202,13 +202,18 @@ class Store:
             (n,) = self._db.execute("SELECT count(*) FROM liked_videos").fetchone()
         return n
 
-    def liked(self, limit: int) -> list[Liked]:
-        """Stored Liked videos, most recently liked first."""
+    def liked(self, limit: int, *, short_max_seconds: int) -> list[Liked]:
+        """Stored Liked videos that are not Shorts, most recently liked first.
+
+        A Short has a /shorts/ URL or a known duration of at most `short_max_seconds`.
+        """
         with self._lock:
             rows = self._db.execute(
                 "SELECT id, title, channel, url, duration_seconds FROM liked_videos "
+                "WHERE url NOT LIKE '%/shorts/%' "
+                "AND NOT coalesce(duration_seconds > 0 AND duration_seconds <= ?, 0) "
                 "ORDER BY position LIMIT ?",
-                (limit,),
+                (short_max_seconds, limit),
             ).fetchall()
         keys = ("id", "title", "channel", "url", "duration_seconds")
         return [Liked.model_validate(dict(zip(keys, row, strict=True))) for row in rows]

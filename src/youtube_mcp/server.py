@@ -400,9 +400,10 @@ def create_server(
         """List the videos the user gave a thumbs-up on YouTube, most recently liked first.
 
         A strong Taste signal: use it to learn what the user explicitly enjoyed.
+        Shorts are left out.
         """
         notice = refresh_if_stale()
-        found = store.liked(limit + 1)
+        found = store.liked(limit + 1, short_max_seconds=SHORT_MAX_SECONDS)
         items = [LikedItem(id=v.id, title=v.title, channel=v.channel, url=v.url) for v in found]
         hint = (
             f"Showing the {limit} most recently liked videos; more exist. Raise limit to see more."

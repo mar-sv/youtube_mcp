@@ -5,7 +5,7 @@ from fastmcp import Client
 from fastmcp.exceptions import ToolError
 
 from tests.conftest import MakeServer
-from tests.fakes import FakeClock, FakeSession, entry
+from tests.fakes import FakeClock, FakeDataApi, FakeSession, entry
 
 
 async def liked(c: Client, **args: object) -> dict:
@@ -167,3 +167,22 @@ async def test_empty_liked_feed_on_first_refresh_is_just_empty(make_server: Make
     assert result.structured_content is not None
     assert result.structured_content["liked_total"] == 0
     assert found == {"items": [], "hint": None, "notice": None}
+
+
+async def test_get_liked_leaves_out_shorts_without_spending_quota(
+    make_server: MakeServer, session: FakeSession
+):
+    short_url = entry("sssssssssss", "Liked Short").model_copy(
+        update={"url": "https://www.youtube.com/shorts/sssssssssss", "duration_seconds": None}
+    )
+    short_duration = entry("ttttttttttt", "Quick clip").model_copy(update={"duration_seconds": 45})
+    session.like(short_url, entry("aaaaaaaaaaa", "Full video"), short_duration)
+    data_api = FakeDataApi()
+    async with Client(make_server(data_api)) as c:
+        one = await liked(c, limit=1)
+        everything = await liked(c)
+
+    assert [i["id"] for i in one["items"]] == ["aaaaaaaaaaa"]
+    assert one["hint"] is None
+    assert [i["id"] for i in everything["items"]] == ["aaaaaaaaaaa"]
+    assert data_api.calls == [] and data_api.searches == []
