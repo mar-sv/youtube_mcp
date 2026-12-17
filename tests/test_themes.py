@@ -174,7 +174,8 @@ async def test_a_failing_embedder_leaves_the_rest_of_the_profile_working(
         found = await profile(c)
 
     assert found["themes"] == []
-    assert "still being built" in found["notice"]
+    assert "Themes are unavailable" in found["notice"]  # not "still being built" forever
+    assert "still being built" not in found["notice"]
     assert {ch["channel"] for ch in found["channels"]} >= {"Baker", "Runner 0"}
 
 
@@ -229,8 +230,8 @@ async def test_lists_at_most_twelve_themes(make_server: MakeServer, session: Fak
     assert all(t["videos"] == 5 for t in found["themes"])
 
 
-def baking(n: int) -> HistoryEntry:
-    return entry(f"bake{n:07d}", f"Sourdough bread {n}", "Baker")
+def baking(n: int, **kw) -> HistoryEntry:
+    return entry(f"bake{n:07d}", f"Sourdough bread {n}", "Baker", **kw)
 
 
 async def test_themes_wait_with_a_notice_while_vectors_are_built(
@@ -327,4 +328,44 @@ async def test_the_building_notice_is_served_from_cache(
         second = await profile(c)
 
     assert "still being built" in second["notice"]
+    assert second == first
+
+
+async def test_the_profile_never_clusters_and_serves_previous_themes_while_rebuilding(
+    make_server: MakeServer, session: FakeSession, clock: FakeClock, monkeypatch
+):
+    session.watch(*(running(n) for n in range(5)), *(baking(n) for n in range(5)))
+    runner = HeldRunner()
+    async with Client(make_server(runner=runner)) as c:
+        await profile(c)
+        runner.run()
+        before = await profile(c)
+        session.watch(*(baking(n) for n in range(5, 8)))
+        clock.advance(hours=2)
+        with monkeypatch.context() as m:
+            m.setattr(HDBSCAN, "fit", lambda *a, **k: pytest.fail("clustered in the tool call"))
+            rebuilding = await profile(c)
+        runner.run()
+        rebuilt = await profile(c)
+
+    assert sorted(t["videos"] for t in before["themes"]) == [5, 5]
+    assert rebuilding["themes"] == before["themes"]
+    assert rebuilding["notice"] is None
+    assert next(ch for ch in rebuilding["channels"] if ch["channel"] == "Baker")["watched"] == 8
+    assert sorted(t["videos"] for t in rebuilt["themes"]) == [5, 8]
+
+
+async def test_an_hourly_refresh_that_changes_nothing_keeps_the_themes(
+    make_server: MakeServer, session: FakeSession, clock: FakeClock, monkeypatch
+):
+    session.watch(
+        *(running(n) for n in range(5)), *(baking(n, watched_percent=50) for n in range(5))
+    )
+    session.like(entry("liked000001", "Loved bagels", "Baker"))
+    async with Client(make_server()) as c:
+        first = await profile(c)
+        monkeypatch.setattr(HDBSCAN, "fit", lambda *a, **k: pytest.fail("recomputed"))
+        clock.advance(hours=2)
+        second = await profile(c)
+
     assert second == first

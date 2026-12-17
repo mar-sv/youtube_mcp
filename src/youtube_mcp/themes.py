@@ -119,9 +119,13 @@ def _clusters(ids: list[str], points: NDArray[np.float64]) -> list[list[str]]:
 
 
 def _cohesion(points: NDArray[np.float64]) -> float:
-    """Mean pairwise cosine similarity of unit-length `points` (at least two)."""
+    """Mean pairwise cosine similarity of unit-length `points` (at least two).
+
+    The sum of all pairwise dot products, self-pairs included, is the squared length of
+    the points' sum; each self-pair adds 1. No n x n matrix needed."""
     n = len(points)
-    return (float(np.sum(points @ points.T)) - n) / (n * (n - 1))
+    total = points.sum(axis=0)
+    return (float(total @ total) - n) / (n * (n - 1))
 
 
 def _theme(
