@@ -228,7 +228,8 @@ class Store:
                     row,
                 )
             (after,) = self._db.execute("SELECT count(*) FROM watch_history").fetchone()
-            self._revision += 1
+            if rows:
+                self._revision += 1
         return after - before
 
     def watch_history_backfilled(self) -> bool:
@@ -340,10 +341,19 @@ class Store:
     def update_progress(self, entries: Iterable[HistoryEntry]) -> None:
         """Take the feed's progress for stored entries that show one, wherever they are:
         resuming a video moves its bar without moving it in the feed."""
-        rows = [(e.watched_percent, e.id) for e in entries if e.watched_percent is not None]
+        rows = [
+            (e.watched_percent, e.id, e.watched_percent)
+            for e in entries
+            if e.watched_percent is not None
+        ]
         with self._lock, self._db:
-            self._db.executemany("UPDATE watch_history SET watched_percent = ? WHERE id = ?", rows)
-            self._revision += 1
+            changed = self._db.executemany(
+                "UPDATE watch_history SET watched_percent = ? "
+                "WHERE id = ? AND watched_percent IS NOT ?",
+                rows,
+            ).rowcount
+            if changed > 0:
+                self._revision += 1
 
     def replace_liked(self, entries: Sequence[HistoryEntry]) -> tuple[int, int]:
         """Make the stored Liked videos exactly `entries` (the whole feed, newest first,
@@ -352,14 +362,20 @@ class Store:
             (n, e.id, e.title, e.channel, e.url, e.duration_seconds) for n, e in enumerate(entries)
         ]
         with self._lock, self._db:
-            before = {id_ for (id_,) in self._db.execute("SELECT id FROM liked_videos")}
-            self._db.execute("DELETE FROM liked_videos")
-            self._db.executemany(
-                "INSERT INTO liked_videos (position, id, title, channel, url, duration_seconds) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
-                rows,
-            )
-            self._revision += 1
+            stored = self._db.execute(
+                "SELECT position, id, title, channel, url, duration_seconds FROM liked_videos "
+                "ORDER BY position"
+            ).fetchall()
+            before = {row[1] for row in stored}
+            if stored != rows:
+                self._db.execute("DELETE FROM liked_videos")
+                self._db.executemany(
+                    "INSERT INTO liked_videos "
+                    "(position, id, title, channel, url, duration_seconds) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    rows,
+                )
+                self._revision += 1
         after = {e.id for e in entries}
         return len(after - before), len(before - after)
 
@@ -400,8 +416,8 @@ class Store:
 
     @property
     def revision(self) -> int:
-        """Grows whenever stored Taste signals or vectors change, so derived data (Themes)
-        can be cached until then."""
+        """Grows whenever stored Taste signals or vectors change, and only then, so derived
+        data (Themes) can be cached until then."""
         with self._lock:
             return self._revision
 
@@ -439,7 +455,8 @@ class Store:
                 "INSERT OR REPLACE INTO embeddings (video_id, model, vector) VALUES (?, ?, ?)",
                 rows,
             )
-            self._revision += 1
+            if rows:
+                self._revision += 1
 
     def embeddings(self, model: str) -> dict[str, NDArray[np.float32]]:
         """Every stored vector for `model`, by video id."""
