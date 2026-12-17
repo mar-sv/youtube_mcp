@@ -46,6 +46,7 @@ EMBED_BATCH = 64
 THEMES_BUILDING = (
     "Themes are still being built from the Taste signals; ask again in a minute or two."
 )
+THEMES_UNAVAILABLE = "Themes are unavailable: {}"
 
 
 class VideoItem(BaseModel):
@@ -185,12 +186,14 @@ def create_server(
     profile_lock = threading.Lock()
     # Store revision, profile, whether vectors are still being built
     profile_cache: tuple[int, TasteProfile, bool] | None = None
+    unavailable: str | None = None  # why the Embedder failed in the last embedding run
     search_lock = threading.Lock()
     # Store revision, Watch history by id, its vectors (None while still being built)
     search_cache: tuple[int, dict[str, Watched], VectorIndex | None] | None = None
 
     def embed_missing() -> None:
         """Embed the Taste signals that have no vector for the Embedder's model yet."""
+        nonlocal unavailable
         with embed_lock:
             try:
                 missing = store.missing_embeddings(embedder.model)
@@ -199,7 +202,9 @@ def create_server(
                     store.store_embeddings(
                         embedder.model, ids, embedder.embed([t for _, t in batch])
                     )
+                unavailable = None
             except EmbedderUnavailable as e:
+                unavailable = str(e)
                 log.warning("Embedding Taste signals skipped: %s", e)
             except Exception:
                 log.exception("Embedding Taste signals failed")
@@ -773,7 +778,9 @@ def create_server(
                 )
             found = profile_cache[1].model_copy()
             if profile_cache[2]:
-                notices.append(THEMES_BUILDING)
+                notices.append(
+                    THEMES_UNAVAILABLE.format(unavailable) if unavailable else THEMES_BUILDING
+                )
         found.notice = " ".join(n for n in notices if n) or None
         return found
 

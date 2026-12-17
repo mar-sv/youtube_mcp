@@ -28,7 +28,8 @@ TIMEOUT_SECONDS = 60
 
 
 def test_stdout_is_pure_json_rpc_and_lists_tools(tmp_path: Path):
-    env = {**os.environ, "USERPROFILE": str(tmp_path), "HOME": str(tmp_path)}
+    # HF_HUB_OFFLINE: the embedding model must not download here; it fails to load instead.
+    env = {**os.environ, "USERPROFILE": str(tmp_path), "HOME": str(tmp_path), "HF_HUB_OFFLINE": "1"}
     env.pop("YOUTUBE_API_KEY", None)
     proc = subprocess.Popen(
         [sys.executable, "-m", "youtube_mcp"],

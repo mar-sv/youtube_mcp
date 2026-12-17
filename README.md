@@ -8,12 +8,12 @@ file at `~/.youtube_mcp/youtube_mcp.db`.
 
 | Tool | What it does |
 |---|---|
-| `get_taste_profile()` | Top channels and topics from your Watch history and Liked videos, weighted towards recent viewing. Call it first when asking for suggestions. |
+| `get_taste_profile()` | Top channels and Themes (groups of videos about the same subject, across channels) from your Watch history and Liked videos, weighted towards recent viewing. Call it first when asking for suggestions. |
 | `search_youtube(query, include_seen=false, include_shorts=false, limit=10)` | YouTube search (Data API, 100 quota units per call). Seen videos and Shorts left out unless asked for. |
 | `get_up_next(video, include_seen=false, include_shorts=false, limit=10)` | YouTube's personalised Up next list for a video. Falls back to a search for its title and channel (100 units) when Up next can't be read. |
 | `get_home_feed(include_seen=false, include_shorts=false, limit=10)` | Your YouTube home feed, top first. Seen videos and Shorts left out unless asked for. |
 | `get_video(id_or_url)` | Title, channel, tags, description, duration and URL for a video ID or watch / youtu.be / shorts URL. Cached locally. |
-| `search_history(query, limit=10)` | Keyword search over your Watch history (titles and channels), Shorts included. Works offline from the Store. |
+| `search_history(query, limit=10)` | Search your Watch history (titles and channels) by keyword, then by meaning, Shorts included. Works offline from the Store. |
 | `get_recent_watch_history(limit=10, offset=0, include_shorts=false)` | What you watched most recently, newest first, with each video's Watch day. One entry per video (its latest watch); Shorts hidden unless asked for; page back with `offset`. Works offline from the Store. |
 | `get_liked(limit=10)` | Your Liked videos, most recently liked first, Shorts left out. Works offline from the Store. |
 | `refresh()` | Fetch new Watch history entries and replace the stored Liked videos with the current ones now (videos no longer liked are dropped). Tools that read your Taste signals already do this when they are over an hour old. |
@@ -25,6 +25,14 @@ The Watch history is read from YouTube's internal history page (see
 `docs/adr/0002-watch-history-from-internal-browse-api.md`), in English and in your computer's
 current UTC offset, so Watch days are your local days.
 
+- **Embedding model**: Themes and search by meaning use a small multilingual model
+  (`paraphrase-multilingual-MiniLM-L12-v2`, ONNX via fastembed) that runs on your machine; nothing
+  is sent anywhere. On first start it is downloaded once (~220 MB) to `~/.youtube_mcp/models`,
+  then every Watch history entry and Liked video is embedded in the background (about a minute
+  per few thousand videos on a laptop CPU). Meanwhile `get_taste_profile` says Themes are still
+  being built and `search_history` matches keywords only. New videos are embedded after each
+  refresh. If the model can't be loaded (e.g. no network on first start), Themes are reported as
+  unavailable until the server restarts; everything else works.
 - **First refresh** imports all the Watch history and Liked videos YouTube shows. With years of
   history this can take minutes, and it runs inside whichever call triggers it (usually the first
   `get_taste_profile`), so consider calling `refresh` once right after setup.
@@ -116,7 +124,7 @@ Leave out `YOUTUBE_MCP_FIREFOX_PROFILE` to use the default Firefox profile. Chec
 | Check | Command |
 |---|---|
 | Tests (offline, default) | `uv run pytest` |
-| Live smoke tests (opt-in, need `YOUTUBE_API_KEY`, a logged-in Firefox profile and network) | `uv run pytest -m live` |
+| Live smoke tests (opt-in, need `YOUTUBE_API_KEY`, a logged-in Firefox profile and network; the embedder test downloads the model once) | `uv run pytest -m live` |
 | Lint | `uv run ruff check .` |
 | Format check | `uv run ruff format --check .` |
 | Typecheck | `uv run pyright` |

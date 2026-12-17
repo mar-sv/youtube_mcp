@@ -5,11 +5,15 @@ import logging
 import threading
 from collections.abc import Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 from numpy.typing import NDArray
 
 from youtube_mcp.embedder import EmbedderUnavailable
+
+if TYPE_CHECKING:
+    from fastembed import TextEmbedding
 
 log = logging.getLogger(__name__)
 
@@ -23,19 +27,28 @@ def default_cache_dir() -> Path:
 
 
 class LocalEmbedder:
-    """Loads the model on first use (downloading it once into `cache_dir`). A model that
-    fails to load raises EmbedderUnavailable on every call."""
+    """Loads the model on first use or on `warm_up` (downloading it once into `cache_dir`).
+    Thread-safe. A model that fails to load raises EmbedderUnavailable on every call."""
 
     def __init__(self, cache_dir: Path, model: str = MODEL):
         self._name = model
         self._cache_dir = cache_dir
         self._lock = threading.Lock()  # one load, and one inference at a time
-        self._model = None
+        self._model: TextEmbedding | None = None
         self._error: str | None = None
 
     @property
     def model(self) -> str:
         return self._name
+
+    def warm_up(self) -> None:
+        """Load the model now, so that the first tool call doesn't wait for it. Never
+        raises: a failure is logged, and later calls report it."""
+        try:
+            with self._lock:
+                self._load()
+        except EmbedderUnavailable:
+            pass
 
     def embed(self, texts: Sequence[str]) -> NDArray[np.float32]:
         with self._lock:
@@ -44,7 +57,7 @@ class LocalEmbedder:
                 len(texts), -1
             )
 
-    def _load(self):  # noqa: ANN202 - fastembed's type is imported lazily
+    def _load(self) -> "TextEmbedding":
         if self._error is not None:
             raise EmbedderUnavailable(self._error)
         if self._model is None:
