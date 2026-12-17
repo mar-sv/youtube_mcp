@@ -30,6 +30,10 @@ _Avoid_: Favorite, rating
 Evidence of what the user likes: the Watch history and the Liked videos. Search history is not a Taste signal.
 _Avoid_: Preferences, profile
 
+**Theme**:
+A group of Taste signals about the same subject, regardless of channel (e.g. ultra running watched across dozens of channels). Excludes Shorts, Music plays and Barely watched entries.
+_Avoid_: Topic, category, cluster
+
 **History source**:
 Where the Watch history and Liked videos come from: the user's logged-in YouTube session in a dedicated Firefox profile.
 
