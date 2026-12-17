@@ -15,9 +15,10 @@ from pydantic import BaseModel, Field
 
 from youtube_mcp.data_api import SEARCH_MAX_RESULTS, DataApi, DataApiError, VideoDetails
 from youtube_mcp.embedder import Embedder, EmbedderUnavailable, Runner
+from youtube_mcp.semantic import VectorIndex
 from youtube_mcp.session import HistoryEntry, SessionExpired, SessionUnavailable, YouTubeSession
 from youtube_mcp.shorts import is_short
-from youtube_mcp.store import BARELY_WATCHED_PERCENT, Store, StoredWatch
+from youtube_mcp.store import BARELY_WATCHED_PERCENT, Store, StoredWatch, Watched
 from youtube_mcp.taste import TasteProfile, taste_profile
 from youtube_mcp.video_ids import parse_video_id
 
@@ -184,6 +185,9 @@ def create_server(
     profile_lock = threading.Lock()
     # Store revision, profile, whether vectors are still being built
     profile_cache: tuple[int, TasteProfile, bool] | None = None
+    search_lock = threading.Lock()
+    # Store revision, Watch history by id, its vectors (None while still being built)
+    search_cache: tuple[int, dict[str, Watched], VectorIndex | None] | None = None
 
     def embed_missing() -> None:
         """Embed the Taste signals that have no vector for the Embedder's model yet."""
@@ -584,21 +588,29 @@ def create_server(
         query: Annotated[
             str,
             Field(
-                description="Keywords matched against titles and channel names, e.g. 'rust async'.",
+                description=(
+                    "Words or a subject, matched against titles and channel names, "
+                    "e.g. 'rust async' or 'ultra running'."
+                ),
                 min_length=1,
                 max_length=200,
             ),
         ],
         limit: Annotated[int, Field(description="Most results to return.", ge=1, le=50)] = 10,
     ) -> HistorySearch:
-        """Search the user's YouTube Watch history (Seen videos) by keyword.
+        """Search the user's YouTube Watch history (Seen videos) by keyword and by meaning.
 
-        Every word must match a title or channel word (as a prefix); best matches first.
+        Keyword matches come first: every word must match a title or channel word (as a
+        prefix), best matches first. Then videos about the same subject by meaning, even
+        with no shared words (e.g. 'ultra running' also finds "Barkley Marathons"), most
+        similar first; right after a refresh these may be missing for a minute or two.
         Use it to find "that video about X I watched". Shorts are included on purpose: the
         Watch history is a record of what was watched, not a suggestion.
         """
         notice = refresh_if_stale()
         found = store.search_watched(query, limit + 1)
+        if len(found) <= limit:
+            found += similar_watched(query, exclude={w.id for w in found})
         items = [
             HistoryItem(
                 id=w.id,
@@ -616,6 +628,32 @@ def create_server(
             else None
         )
         return HistorySearch(items=items, hint=hint, notice=notice)
+
+    def similar_watched(query: str, exclude: set[str]) -> list[Watched]:
+        """Watch history entries close in meaning to `query`, most similar first, leaving
+        out `exclude`. Empty while vectors are still being built or the Embedder fails."""
+        nonlocal search_cache
+        with search_lock:
+            revision = store.revision
+            if search_cache is None or search_cache[0] != revision:
+                watched = {w.id: w for w in store.all_watched()}
+                index = None
+                if not store.missing_embeddings(embedder.model):
+                    vectors = store.embeddings(embedder.model)
+                    index = VectorIndex({i: vectors[i] for i in watched if i in vectors})
+                search_cache = (revision, watched, index)
+            _, watched, index = search_cache
+        if index is None:
+            return []
+        try:
+            (vector,) = embedder.embed([query])
+        except EmbedderUnavailable as e:
+            log.warning("Search by meaning skipped: %s", e)
+            return []
+        except Exception:
+            log.exception("Search by meaning failed")
+            return []
+        return [watched[i] for i in index.similar(vector) if i not in exclude]
 
     @mcp.tool(
         annotations=ToolAnnotations(
