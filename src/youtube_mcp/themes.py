@@ -1,7 +1,7 @@
 """Themes: groups of Taste signals about the same subject, regardless of channel.
 
-Found by density clustering (HDBSCAN) of the signals' vectors (ADR 0003). Pure: the
-caller supplies weighted signals and vectors.
+Found by density clustering (HDBSCAN) of the signals' vectors, then joined by left-out
+videos close to a Theme (ADR 0003). Pure: the caller supplies weighted signals and vectors.
 """
 
 import re
@@ -27,6 +27,11 @@ this; below it, it is unrelated videos lumped together (HDBSCAN finds groups eve
 random vectors). Depends on the embedding model: retune when changing it. With
 paraphrase-multilingual-MiniLM-L12-v2, random groups of real videos score about 0.13
 (99th percentile 0.25 for 5 videos) and real Themes 0.46-0.97."""
+ATTACH_SIMILARITY = 0.55
+"""A video HDBSCAN leaves out joins the Theme whose centroid it is most similar to, if
+the cosine similarity reaches this. HDBSCAN keeps only dense cores: on a real history it
+put 13 of ~75 running videos in the running Theme; attaching at 0.55 brings in 46 at about
+83% precision. Depends on the embedding model: retune when changing it."""
 KEYWORDS = 5
 SAMPLES = 5
 
@@ -79,7 +84,7 @@ def themes(signals: Sequence[Signal], vectors: Mapping[str, NDArray[np.float32]]
     points = np.stack([vectors[i] for i in ids]).astype(np.float64)
     norms = np.linalg.norm(points, axis=1, keepdims=True)
     points /= np.where(norms == 0, 1.0, norms)
-    groups = _clusters(ids, points)
+    groups = _attach_leftovers(_clusters(ids, points), ids, points)
     words = {i: _keywords_of(by_id[i][0].video) for i in ids}
     overall = Counter(w for i in ids for w in words[i])
     weights = [sum(s.weight for i in g for s in by_id[i]) for g in groups]
@@ -116,6 +121,28 @@ def _clusters(ids: list[str], points: NDArray[np.float64]) -> list[list[str]]:
                 if _cohesion(points[rows]) >= MIN_THEME_COHESION
             ]
     return []
+
+
+def _attach_leftovers(
+    groups: list[list[str]], ids: list[str], points: NDArray[np.float64]
+) -> list[list[str]]:
+    """`groups`, each joined by the left-out `ids` most similar to its centroid, when that
+    similarity reaches ATTACH_SIMILARITY. Centroids are those of the groups as found."""
+    if not groups:
+        return groups
+    row = {i: r for r, i in enumerate(ids)}
+    centroids = np.stack([points[[row[i] for i in g]].mean(axis=0) for g in groups])
+    centroids /= np.linalg.norm(centroids, axis=1, keepdims=True)
+    grouped = {i for g in groups for i in g}
+    left = [r for r, i in enumerate(ids) if i not in grouped]
+    joined = [list(g) for g in groups]
+    if left:
+        similarity = points[left] @ centroids.T
+        for r, sims in zip(left, similarity, strict=True):
+            best = int(sims.argmax())
+            if sims[best] >= ATTACH_SIMILARITY:
+                joined[best].append(ids[r])
+    return joined
 
 
 def _cohesion(points: NDArray[np.float64]) -> float:

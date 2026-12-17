@@ -369,3 +369,21 @@ async def test_an_hourly_refresh_that_changes_nothing_keeps_the_themes(
         second = await profile(c)
 
     assert second == first
+
+
+async def test_a_video_close_to_a_theme_but_outside_its_dense_core_joins_it(
+    make_server: MakeServer, session: FakeSession
+):
+    session.watch(
+        *(running(n) for n in range(6)),
+        # Running plus two other subjects: cosine ~0.57 to the running Theme, so it joins.
+        entry("mix00000001", "Running with subject40 subject41", "Mixer"),
+        # Running plus three: cosine ~0.49, too far.
+        entry("mix00000002", "Running with subject50 subject51 subject52", "Far"),
+    )
+    async with Client(make_server()) as c:
+        found = await profile(c)
+
+    (theme,) = found["themes"]
+    assert theme["videos"] == 7
+    assert theme["channels"] == 7
