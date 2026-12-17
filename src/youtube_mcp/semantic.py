@@ -12,8 +12,10 @@ vectors is at least this. Depends on the embedding model: retune when changing i
 paraphrase-multilingual-MiniLM-L12-v2 over a real 6,000-video history, "ultra running"
 matched 70 videos at 0.5 (64 with a running word in the title, the rest running too),
 111 at 0.45; below 0.5, queries on subjects never watched ("sourdough") start matching
-terse, unrelated titles. Titles that name no subject stay out of reach ("MOAB240: UNTIL
-I BREAK | An Ultra Running Documentary" scores 0.43, a Barkley Marathons film 0.34)."""
+terse, unrelated titles. By meaning alone, titles that barely name their subject score
+below it ("MOAB240: UNTIL I BREAK | An Ultra Running Documentary" 0.43, a Barkley
+Marathons film 0.34): the first is still found by keyword, the second not at all
+(ADR 0003)."""
 
 
 class VectorIndex:
