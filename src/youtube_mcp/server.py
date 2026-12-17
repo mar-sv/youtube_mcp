@@ -5,7 +5,7 @@ import threading
 from collections.abc import Callable
 from contextlib import closing
 from datetime import date, datetime, timedelta
-from itertools import islice
+from itertools import batched, islice
 from typing import Annotated
 
 from fastmcp import FastMCP
@@ -14,6 +14,7 @@ from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
 
 from youtube_mcp.data_api import SEARCH_MAX_RESULTS, DataApi, DataApiError, VideoDetails
+from youtube_mcp.embedder import Embedder, EmbedderUnavailable, Runner
 from youtube_mcp.session import HistoryEntry, SessionExpired, SessionUnavailable, YouTubeSession
 from youtube_mcp.shorts import is_short
 from youtube_mcp.store import BARELY_WATCHED_PERCENT, Store, StoredWatch
@@ -39,6 +40,11 @@ WATCH_HISTORY_SOURCE = "watch_history"
 LIKED_SOURCE = "liked_videos"
 HOME_FEED_ENTRIES = 50
 """get_home_feed reads this many home feed entries: one Data API details batch."""
+EMBED_BATCH = 64
+"""Taste signals embedded per Embedder call; each batch is stored as it completes."""
+THEMES_BUILDING = (
+    "Themes are still being built from the Taste signals; ask again in a minute or two."
+)
 
 
 class VideoItem(BaseModel):
@@ -162,10 +168,36 @@ class RefreshResult(BaseModel):
 
 
 def create_server(
-    *, store: Store, session: YouTubeSession, data_api: DataApi, clock: Clock
+    *,
+    store: Store,
+    session: YouTubeSession,
+    data_api: DataApi,
+    clock: Clock,
+    embedder: Embedder,
+    runner: Runner,
 ) -> FastMCP:
+    """Build the server. `runner` runs embedding of Taste signals in the background: once
+    now, and after each successful refresh."""
     mcp = FastMCP("youtube-mcp", mask_error_details=True)
     refresh_lock = threading.Lock()  # one refresh at a time; FastMCP runs tools in threads
+    embed_lock = threading.Lock()  # one embedding run at a time
+    profile_lock = threading.Lock()
+    profile_cache: tuple[int, TasteProfile] | None = None  # Store revision, profile
+
+    def embed_missing() -> None:
+        """Embed the Taste signals that have no vector for the Embedder's model yet."""
+        with embed_lock:
+            try:
+                missing = store.missing_embeddings(embedder.model)
+                for batch in batched(missing, EMBED_BATCH, strict=False):
+                    ids = [i for i, _ in batch]
+                    store.store_embeddings(
+                        embedder.model, ids, embedder.embed([t for _, t in batch])
+                    )
+            except EmbedderUnavailable as e:
+                log.warning("Embedding Taste signals skipped: %s", e)
+            except Exception:
+                log.exception("Embedding Taste signals failed")
 
     failure: tuple[datetime, str] | None = None  # last failed automatic refresh: when, notice
 
@@ -223,6 +255,7 @@ def create_server(
         history_added = refresh_history()
         liked_added, liked_removed = refresh_liked()
         failure = None
+        runner(embed_missing)
         return RefreshResult(
             watch_history_added=history_added,
             watch_history_total=store.count_watched(),
@@ -678,17 +711,33 @@ def create_server(
         )
     )
     def get_taste_profile() -> TasteProfile:
-        """Summarise the user's YouTube taste: top channels and topics from the Watch
-        history and Liked videos, weighted towards recent viewing, Liked videos counting
-        more than plain watches. Shorts and Music plays don't count.
+        """Summarise the user's YouTube taste: top channels, and Themes (groups of videos
+        about the same subject, even across many channels) from the Watch history and Liked
+        videos, weighted towards recent viewing, Liked videos counting more than plain
+        watches. Shorts, Music plays and barely watched videos don't count.
 
-        Call it first when suggesting videos, instead of loading the whole Watch history.
+        Themes are unnamed: name each one yourself from its sample titles and keywords
+        (e.g. "ultra/trail running"). Call it first when suggesting videos, instead of
+        loading the whole Watch history.
         """
-        notice = refresh_if_stale()
-        found = taste_profile(store.all_watched(), store.all_liked())
-        found.notice = notice
+        nonlocal profile_cache
+        notices = [refresh_if_stale()]
+        with profile_lock:
+            revision = store.revision
+            if profile_cache is None or profile_cache[0] != revision:
+                building = bool(store.missing_embeddings(embedder.model))
+                vectors = None if building else store.embeddings(embedder.model)
+                profile_cache = (
+                    revision,
+                    taste_profile(store.all_watched(), store.all_liked(), vectors),
+                )
+            found = profile_cache[1].model_copy()
+        if not found.themes and store.missing_embeddings(embedder.model):
+            notices.append(THEMES_BUILDING)
+        found.notice = " ".join(n for n in notices if n) or None
         return found
 
+    runner(embed_missing)
     return mcp
 
 

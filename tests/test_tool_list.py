@@ -124,7 +124,7 @@ async def test_get_taste_profile_is_read_only_closed_world_without_parameters(cl
     assert tool.annotations.open_world_hint is False
     assert tool.input_schema.get("properties", {}) == {}
     assert tool.output_schema is not None
-    assert set(tool.output_schema["properties"]) == {"channels", "topics", "notice"}
+    assert set(tool.output_schema["properties"]) == {"channels", "themes", "notice"}
 
 
 async def test_get_up_next_is_read_only_with_filters_off_and_bounded_limit(client: Client):
@@ -169,3 +169,12 @@ async def test_get_recent_watch_history_is_read_only_closed_world_with_paging(cl
     assert tool.input_schema.get("required", []) == []
     assert tool.output_schema is not None
     assert set(tool.output_schema["properties"]) == {"items", "hint", "notice"}
+
+
+async def test_get_taste_profile_describes_themes_for_the_client_to_name(client: Client):
+    tools = {t.name: t for t in await client.list_tools()}
+    tool = tools["get_taste_profile"]
+
+    assert tool.description is not None
+    assert "Themes" in tool.description
+    assert "name each" in tool.description

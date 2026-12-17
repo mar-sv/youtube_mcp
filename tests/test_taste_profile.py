@@ -107,26 +107,6 @@ async def test_shorts_and_music_plays_do_not_count(make_server: MakeServer, sess
     assert [ch["channel"] for ch in found["channels"]] == ["Long Form"]
 
 
-async def test_topics_are_recurring_title_words_without_filler_or_channel_names(
-    make_server: MakeServer, session: FakeSession
-):
-    session.watch(
-        entry("aaaaaaaaaa1", "Rust async explained", "No Boilerplate"),
-        entry("aaaaaaaaaa2", "Why Rust traits matter", "No Boilerplate"),
-        entry("aaaaaaaaaa3", "Fireship: Rust in 100 seconds", "Fireship"),
-        entry("aaaaaaaaaa4", "Fireship: Go explained", "Fireship"),
-        entry("aaaaaaaaaa5", "Sourdough bread basics", "Joshua Weissman"),
-        entry("aaaaaaaaaa6", "Easy SOURDOUGH starter", "Joshua Weissman"),
-    )
-    async with Client(make_server()) as c:
-        found = await profile(c)
-
-    assert found["topics"] == [
-        {"topic": "rust", "videos": 3},
-        {"topic": "sourdough", "videos": 2},
-    ]
-
-
 async def test_output_stays_small_with_a_long_history(
     make_server: MakeServer, session: FakeSession
 ):
@@ -138,7 +118,6 @@ async def test_output_stays_small_with_a_long_history(
         found = await profile(c)
 
     assert len(found["channels"]) == 10
-    assert len(found["topics"]) == 15
 
 
 async def test_refreshes_first_only_when_stale(

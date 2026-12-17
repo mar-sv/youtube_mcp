@@ -1,7 +1,12 @@
 """Fakes for the external adapters, used by tests through the MCP interface."""
 
-from collections.abc import Generator, Iterable, Iterator
+import re
+import zlib
+from collections.abc import Callable, Generator, Iterable, Iterator, Sequence
 from datetime import UTC, date, datetime, timedelta
+
+import numpy as np
+from numpy.typing import NDArray
 
 from youtube_mcp.data_api import DataApiError, VideoDetails
 from youtube_mcp.session import HistoryEntry, SessionExpired, UpNextEntry, UpNextUnavailable
@@ -94,6 +99,74 @@ class FakeSession:
         if self.expired:
             raise SessionExpired()
         yield from self.home
+
+
+class FakeEmbedder:
+    """Deterministic embedder. Texts sharing a subject word point the same way: running
+    words, baking words, and each `subjectN` word have their own axis. Every text also gets
+    a small push along an axis hashed from its whole text, so no two are identical; a text
+    with no subject word points along that axis only, fitting no group."""
+
+    SUBJECTS = {
+        **dict.fromkeys(
+            ("running", "marathon", "marathons", "ultra", "trail", "ultramaraton", "utmb"), 0
+        ),
+        **dict.fromkeys(("bread", "sourdough", "baking", "bagels"), 1),
+        **dict.fromkeys(("rust", "cargo"), 2),
+    }
+    DIMENSIONS = 1024
+    _SUBJECT_AXES = 64
+    _SUBJECT_N = re.compile(r"subject(\d+)")
+
+    def __init__(self, model: str = "fake-embedder"):
+        self.model = model
+        self.calls: list[list[str]] = []
+        self.error: Exception | None = None
+
+    @property
+    def embedded(self) -> list[str]:
+        """Every text embedded so far, in order."""
+        return [t for call in self.calls for t in call]
+
+    def embed(self, texts: Sequence[str]) -> NDArray[np.float32]:
+        if self.error:
+            raise self.error
+        self.calls.append(list(texts))
+        vectors = np.zeros((len(texts), self.DIMENSIONS), np.float32)
+        for row, text in enumerate(texts):
+            axes = set()
+            for word in re.findall(r"\w+", text.casefold()):
+                if word in self.SUBJECTS:
+                    axes.add(self.SUBJECTS[word])
+                elif m := self._SUBJECT_N.fullmatch(word):
+                    axes.add(3 + int(m[1]))
+            for axis in axes:
+                vectors[row, axis] = 1.0
+            own = self._SUBJECT_AXES + zlib.crc32(text.encode()) % (
+                self.DIMENSIONS - self._SUBJECT_AXES
+            )
+            vectors[row, own] += 0.3 if axes else 1.0
+        return vectors
+
+
+def run_now(job: Callable[[], None]) -> None:
+    """Runner that runs each job straight away, before returning."""
+    job()
+
+
+class HeldRunner:
+    """Runner that holds jobs back until `run` is called."""
+
+    def __init__(self) -> None:
+        self.jobs: list[Callable[[], None]] = []
+
+    def __call__(self, job: Callable[[], None]) -> None:
+        self.jobs.append(job)
+
+    def run(self) -> None:
+        jobs, self.jobs = self.jobs, []
+        for job in jobs:
+            job()
 
 
 class FakeClock:
