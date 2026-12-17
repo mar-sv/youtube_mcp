@@ -9,6 +9,7 @@ from sklearn.cluster import HDBSCAN
 from tests.conftest import MakeServer
 from tests.fakes import FakeClock, FakeEmbedder, FakeSession, HeldRunner, entry
 from youtube_mcp.session import HistoryEntry
+from youtube_mcp.store import Store
 
 
 async def profile(c: Client) -> dict:
@@ -242,4 +243,17 @@ async def test_unchanged_themes_are_served_from_cache(
         monkeypatch.setattr(HDBSCAN, "fit", lambda *a, **k: pytest.fail("recomputed"))
         second = await profile(c)
 
+    assert second == first
+
+
+async def test_the_building_notice_is_served_from_cache(
+    make_server: MakeServer, session: FakeSession, monkeypatch
+):
+    session.watch(*(running(n) for n in range(5)))
+    async with Client(make_server(runner=HeldRunner())) as c:
+        first = await profile(c)
+        monkeypatch.setattr(Store, "missing_embeddings", lambda *a: pytest.fail("queried"))
+        second = await profile(c)
+
+    assert "still being built" in second["notice"]
     assert second == first

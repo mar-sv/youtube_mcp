@@ -408,7 +408,10 @@ class Store:
     def missing_embeddings(self, model: str) -> list[tuple[str, str]]:
         """(video id, text to embed) of each stored Taste signal without a vector for
         `model`: Watch history newest first, then Liked videos not in it. The text is the
-        title and channel."""
+        title and channel.
+
+        Includes Shorts, Music-play likes and Barely watched entries, though they never
+        count toward Themes: semantic `search_history` (#22) needs every stored video."""
         with self._lock:
             rows = self._db.execute(
                 "SELECT id, title, channel FROM watch_history WHERE id NOT IN "

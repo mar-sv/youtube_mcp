@@ -182,7 +182,8 @@ def create_server(
     refresh_lock = threading.Lock()  # one refresh at a time; FastMCP runs tools in threads
     embed_lock = threading.Lock()  # one embedding run at a time
     profile_lock = threading.Lock()
-    profile_cache: tuple[int, TasteProfile] | None = None  # Store revision, profile
+    # Store revision, profile, whether vectors are still being built
+    profile_cache: tuple[int, TasteProfile, bool] | None = None
 
     def embed_missing() -> None:
         """Embed the Taste signals that have no vector for the Embedder's model yet."""
@@ -730,10 +731,11 @@ def create_server(
                 profile_cache = (
                     revision,
                     taste_profile(store.all_watched(), store.all_liked(), vectors),
+                    building,
                 )
             found = profile_cache[1].model_copy()
-        if not found.themes and store.missing_embeddings(embedder.model):
-            notices.append(THEMES_BUILDING)
+            if profile_cache[2]:
+                notices.append(THEMES_BUILDING)
         found.notice = " ".join(n for n in notices if n) or None
         return found
 
