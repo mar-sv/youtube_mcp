@@ -115,6 +115,33 @@ async def test_videos_that_fit_no_group_are_left_out(make_server: MakeServer, se
     assert not any("Cat compilation" in t["samples"] for t in found["themes"])
 
 
+@pytest.mark.parametrize("n", [5, 8, 12, 30])
+async def test_a_history_with_no_shared_subject_has_no_themes(
+    make_server: MakeServer, session: FakeSession, n: int
+):
+    session.watch(
+        *(entry(f"odd{i:08d}", f"Unrelated thing {i} xyz{i * 7919}", f"Ch {i}") for i in range(n))
+    )
+    async with Client(make_server()) as c:
+        found = await profile(c)
+
+    assert found["themes"] == []
+    assert found["notice"] is None
+
+
+async def test_a_failing_embedder_leaves_the_rest_of_the_profile_working(
+    make_server: MakeServer, session: FakeSession, embedder: FakeEmbedder
+):
+    session.watch(*(running(n) for n in range(5)), *(baking(n) for n in range(5)))
+    embedder.error = RuntimeError("model crashed")
+    async with Client(make_server()) as c:
+        found = await profile(c)
+
+    assert found["themes"] == []
+    assert "still being built" in found["notice"]
+    assert {ch["channel"] for ch in found["channels"]} >= {"Baker", "Runner 0"}
+
+
 async def test_lists_at_most_twelve_themes(make_server: MakeServer, session: FakeSession):
     session.watch(
         *(

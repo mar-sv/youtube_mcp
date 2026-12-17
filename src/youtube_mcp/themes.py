@@ -20,6 +20,10 @@ from youtube_mcp.store import BARELY_WATCHED_PERCENT, Liked, Watched
 TOP_THEMES = 12
 MIN_THEME_VIDEOS = 5
 """A Theme groups at least this many videos; smaller groups are left out."""
+MIN_SINGLE_THEME_COHESION = 0.5
+"""A lone group counts as a Theme only if its videos' mean pairwise cosine similarity
+reaches this; below it, it is unrelated videos lumped together. Depends on the embedding
+model: retune when changing it."""
 KEYWORDS = 5
 SAMPLES = 5
 
@@ -84,8 +88,9 @@ def themes(signals: Sequence[Signal], vectors: Mapping[str, NDArray[np.float32]]
 def _clusters(ids: list[str], points: NDArray[np.float64]) -> list[list[str]]:
     """Groups of `ids` whose unit-length `points` are dense together; noise is dropped.
 
-    A single group is allowed only when no split into several is found: allowing it always
-    lets HDBSCAN lump every Theme and all noise into one when the noise is evenly spread.
+    A single group is allowed only when no split into several is found (allowing it always
+    lets HDBSCAN lump every Theme and all noise into one when the noise is evenly spread),
+    and only if it is cohesive: HDBSCAN finds a single group even among unrelated videos.
     """
     for single in (False, True):
         labels = (
@@ -93,13 +98,24 @@ def _clusters(ids: list[str], points: NDArray[np.float64]) -> list[list[str]]:
             .fit(points)
             .labels_
         )
-        groups: dict[int, list[str]] = {}
-        for id_, label in zip(ids, labels, strict=True):
+        groups: dict[int, list[int]] = {}
+        for row, label in enumerate(labels):
             if label >= 0:
-                groups.setdefault(int(label), []).append(id_)
-        if groups:
-            return list(groups.values())
+                groups.setdefault(int(label), []).append(row)
+        if not groups:
+            continue
+        if single and any(
+            _cohesion(points[rows]) < MIN_SINGLE_THEME_COHESION for rows in groups.values()
+        ):
+            return []
+        return [[ids[r] for r in rows] for rows in groups.values()]
     return []
+
+
+def _cohesion(points: NDArray[np.float64]) -> float:
+    """Mean pairwise cosine similarity of unit-length `points` (at least two)."""
+    n = len(points)
+    return (float(np.sum(points @ points.T)) - n) / (n * (n - 1))
 
 
 def _theme(
