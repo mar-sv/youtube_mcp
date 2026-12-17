@@ -9,6 +9,7 @@ import sys
 from datetime import UTC, datetime
 
 from youtube_mcp.data_api import HttpDataApi
+from youtube_mcp.embedder import UnavailableEmbedder, thread_runner
 from youtube_mcp.server import create_server
 from youtube_mcp.session import FirefoxSession
 from youtube_mcp.store import Store, default_path
@@ -25,6 +26,8 @@ def main() -> None:
         session=FirefoxSession(os.environ.get("YOUTUBE_MCP_FIREFOX_PROFILE") or None),
         data_api=HttpDataApi(os.environ.get("YOUTUBE_API_KEY")),
         clock=lambda: datetime.now(UTC),
+        embedder=UnavailableEmbedder(),  # the real model arrives with #21
+        runner=thread_runner,
     )
     server.run(transport="stdio", show_banner=False)
 

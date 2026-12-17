@@ -1,0 +1,158 @@
+"""Themes: groups of Taste signals about the same subject, regardless of channel.
+
+Found by density clustering (HDBSCAN) of the signals' vectors (ADR 0003). Pure: the
+caller supplies weighted signals and vectors.
+"""
+
+import re
+from collections import Counter
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import date
+
+import numpy as np
+from numpy.typing import NDArray
+from pydantic import BaseModel, Field
+from sklearn.cluster import HDBSCAN
+
+from youtube_mcp.store import BARELY_WATCHED_PERCENT, Liked, Watched
+
+TOP_THEMES = 12
+MIN_THEME_VIDEOS = 5
+"""A Theme groups at least this many videos; smaller groups are left out."""
+MIN_SINGLE_THEME_COHESION = 0.5
+"""A lone group counts as a Theme only if its videos' mean pairwise cosine similarity
+reaches this; below it, it is unrelated videos lumped together. Depends on the embedding
+model: retune when changing it."""
+KEYWORDS = 5
+SAMPLES = 5
+
+_WORD = re.compile(r"[^\W\d_]{3,}")
+"""A keyword candidate: a run of three or more letters."""
+_FILLER = frozenset(
+    """
+    the and for with you your are was were this that these those from have has had not but
+    all any can how why what when where who which will just more most than then into out
+    about over after before our its his her their them they she him one two new
+    get got make made best top full part video videos official episode live ever
+    explained feat
+    """.split()
+)
+"""Common English words and YouTube title filler, never keywords."""
+
+
+class Theme(BaseModel):
+    videos: int = Field(description="Watched or Liked videos in this Theme.")
+    channels: int = Field(description="Distinct channels those videos come from.")
+    last_seen: date | None = Field(
+        description="The latest Watch day of this Theme's Watch history entries; null if none "
+        "is known."
+    )
+    keywords: list[str] = Field(
+        description="Up to 5 title words more common in this Theme than overall, lowercased."
+    )
+    samples: list[str] = Field(description="Up to 5 titles from this Theme, most recent first.")
+
+
+@dataclass(frozen=True)
+class Signal:
+    """A Taste signal with its ranking weight and recency (1 = newest, falling with age)."""
+
+    video: Watched | Liked
+    weight: float
+    recency: float
+
+
+def themes(signals: Sequence[Signal], vectors: Mapping[str, NDArray[np.float32]]) -> list[Theme]:
+    """The top Themes among `signals`, best first. Barely watched entries and signals
+    without a vector don't count; videos that fit no group are left out."""
+    by_id: dict[str, list[Signal]] = {}
+    for s in signals:
+        if s.video.id in vectors and not _barely_watched(s.video):
+            by_id.setdefault(s.video.id, []).append(s)
+    ids = list(by_id)
+    if len(ids) < MIN_THEME_VIDEOS:
+        return []
+    points = np.stack([vectors[i] for i in ids]).astype(np.float64)
+    norms = np.linalg.norm(points, axis=1, keepdims=True)
+    points /= np.where(norms == 0, 1.0, norms)
+    groups = _clusters(ids, points)
+    words = {i: _keywords_of(by_id[i][0].video) for i in ids}
+    overall = Counter(w for i in ids for w in words[i])
+    weights = [sum(s.weight for i in g for s in by_id[i]) for g in groups]
+    ranked = [g for _, g in sorted(zip(weights, groups, strict=True), key=lambda p: -p[0])]
+    ranked = ranked[:TOP_THEMES]
+    return [_theme([by_id[i] for i in g], words, overall, len(ids)) for g in ranked]
+
+
+def _clusters(ids: list[str], points: NDArray[np.float64]) -> list[list[str]]:
+    """Groups of `ids` whose unit-length `points` are dense together; noise is dropped.
+
+    A single group is allowed only when no split into several is found (allowing it always
+    lets HDBSCAN lump every Theme and all noise into one when the noise is evenly spread),
+    and only if it is cohesive: HDBSCAN finds a single group even among unrelated videos.
+    """
+    for single in (False, True):
+        labels = (
+            HDBSCAN(min_cluster_size=MIN_THEME_VIDEOS, allow_single_cluster=single, copy=True)
+            .fit(points)
+            .labels_
+        )
+        groups: dict[int, list[int]] = {}
+        for row, label in enumerate(labels):
+            if label >= 0:
+                groups.setdefault(int(label), []).append(row)
+        if not groups:
+            continue
+        if single and any(
+            _cohesion(points[rows]) < MIN_SINGLE_THEME_COHESION for rows in groups.values()
+        ):
+            return []
+        return [[ids[r] for r in rows] for rows in groups.values()]
+    return []
+
+
+def _cohesion(points: NDArray[np.float64]) -> float:
+    """Mean pairwise cosine similarity of unit-length `points` (at least two)."""
+    n = len(points)
+    return (float(np.sum(points @ points.T)) - n) / (n * (n - 1))
+
+
+def _theme(
+    members: list[list[Signal]], words: dict[str, set[str]], overall: Counter[str], total: int
+) -> Theme:
+    videos = [s[0].video for s in members]
+    days = [
+        s.video.watched_on
+        for sigs in members
+        for s in sigs
+        if isinstance(s.video, Watched) and s.video.watched_on is not None
+    ]
+    inside = Counter(w for v in videos for w in words[v.id])
+    # Over-represented: share of this Theme's videos with the word, against the share overall.
+    lift = {w: (n / len(videos)) / (overall[w] / total) for w, n in inside.items() if n >= 2}
+    keywords = sorted((w for w in lift if lift[w] > 1), key=lambda w: (-inside[w] * lift[w], w))
+    by_recency = sorted(members, key=lambda sigs: -max(s.recency for s in sigs))
+    return Theme(
+        videos=len(videos),
+        channels=len({v.channel for v in videos}),
+        last_seen=max(days, default=None),
+        keywords=keywords[:KEYWORDS],
+        samples=[sigs[0].video.title for sigs in by_recency[:SAMPLES]],
+    )
+
+
+def _keywords_of(video: Watched | Liked) -> set[str]:
+    return _words(video.title) - _words(video.channel) - _FILLER
+
+
+def _words(text: str) -> set[str]:
+    return {w.casefold() for w in _WORD.findall(text)}
+
+
+def _barely_watched(video: Watched | Liked) -> bool:
+    return (
+        isinstance(video, Watched)
+        and video.watched_percent is not None
+        and video.watched_percent <= BARELY_WATCHED_PERCENT
+    )

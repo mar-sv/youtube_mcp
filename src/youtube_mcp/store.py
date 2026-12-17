@@ -11,6 +11,8 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import NamedTuple
 
+import numpy as np
+from numpy.typing import NDArray
 from pydantic import BaseModel
 
 from youtube_mcp.data_api import VideoDetails
@@ -62,6 +64,14 @@ CREATE TABLE IF NOT EXISTS liked_videos (
 CREATE TABLE IF NOT EXISTS refreshes (
     source TEXT PRIMARY KEY,
     refreshed_at TEXT NOT NULL
+);
+-- Vectors of Taste signals' "title — channel" text, per embedding model (ADR 0003).
+-- vector: little-endian float32 array.
+CREATE TABLE IF NOT EXISTS embeddings (
+    video_id TEXT NOT NULL,
+    model TEXT NOT NULL,
+    vector BLOB NOT NULL,
+    PRIMARY KEY (video_id, model)
 );
 -- One-off facts about the Store, e.g. that the Watch history backfill is done.
 CREATE TABLE IF NOT EXISTS marks (
@@ -122,6 +132,7 @@ class Store:
         path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
         self._db = sqlite3.connect(path, check_same_thread=False)
+        self._revision = 0
         with self._lock, self._db:
             self._db.executescript(_SCHEMA)
             self._migrate()
@@ -217,6 +228,7 @@ class Store:
                     row,
                 )
             (after,) = self._db.execute("SELECT count(*) FROM watch_history").fetchone()
+            self._revision += 1
         return after - before
 
     def watch_history_backfilled(self) -> bool:
@@ -270,6 +282,7 @@ class Store:
                 [(seq, *row) for seq, row in enumerate(rows, start=1)],
             )
             self._db.execute("INSERT OR IGNORE INTO marks (name) VALUES (?)", (_BACKFILLED,))
+            self._revision += 1
         return len(feed_ids - old_watched_at.keys())
 
     def watched_ids(self, ids: Iterable[str]) -> set[str]:
@@ -330,6 +343,7 @@ class Store:
         rows = [(e.watched_percent, e.id) for e in entries if e.watched_percent is not None]
         with self._lock, self._db:
             self._db.executemany("UPDATE watch_history SET watched_percent = ? WHERE id = ?", rows)
+            self._revision += 1
 
     def replace_liked(self, entries: Sequence[HistoryEntry]) -> tuple[int, int]:
         """Make the stored Liked videos exactly `entries` (the whole feed, newest first,
@@ -345,6 +359,7 @@ class Store:
                 "VALUES (?, ?, ?, ?, ?, ?)",
                 rows,
             )
+            self._revision += 1
         after = {e.id for e in entries}
         return len(after - before), len(before - after)
 
@@ -382,6 +397,57 @@ class Store:
                 "INSERT OR REPLACE INTO refreshes (source, refreshed_at) VALUES (?, ?)",
                 (source, at.isoformat()),
             )
+
+    @property
+    def revision(self) -> int:
+        """Grows whenever stored Taste signals or vectors change, so derived data (Themes)
+        can be cached until then."""
+        with self._lock:
+            return self._revision
+
+    def missing_embeddings(self, model: str) -> list[tuple[str, str]]:
+        """(video id, text to embed) of each stored Taste signal without a vector for
+        `model`: Watch history newest first, then Liked videos not in it. The text is the
+        title and channel.
+
+        Includes Shorts, Music-play likes and Barely watched entries, though they never
+        count toward Themes: semantic `search_history` (#22) needs every stored video."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT id, title, channel FROM watch_history WHERE id NOT IN "
+                "(SELECT video_id FROM embeddings WHERE model = ?) ORDER BY seq DESC",
+                (model,),
+            ).fetchall()
+            rows += self._db.execute(
+                "SELECT id, title, channel FROM liked_videos WHERE id NOT IN "
+                "(SELECT video_id FROM embeddings WHERE model = ?) "
+                "AND id NOT IN (SELECT id FROM watch_history) ORDER BY position",
+                (model,),
+            ).fetchall()
+        return [(id_, f"{title} — {channel}" if channel else title) for id_, title, channel in rows]
+
+    def store_embeddings(
+        self, model: str, ids: Sequence[str], vectors: NDArray[np.float32]
+    ) -> None:
+        """Store one vector (row of `vectors`) per id for `model`."""
+        rows = [
+            (id_, model, np.asarray(v, dtype="<f4").tobytes())
+            for id_, v in zip(ids, vectors, strict=True)
+        ]
+        with self._lock, self._db:
+            self._db.executemany(
+                "INSERT OR REPLACE INTO embeddings (video_id, model, vector) VALUES (?, ?, ?)",
+                rows,
+            )
+            self._revision += 1
+
+    def embeddings(self, model: str) -> dict[str, NDArray[np.float32]]:
+        """Every stored vector for `model`, by video id."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT video_id, vector FROM embeddings WHERE model = ?", (model,)
+            ).fetchall()
+        return {id_: np.frombuffer(blob, dtype="<f4") for id_, blob in rows}
 
     def all_watched(self) -> list[Watched]:
         """The whole stored Watch history, newest first."""
