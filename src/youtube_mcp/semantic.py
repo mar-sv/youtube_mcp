@@ -8,7 +8,12 @@ from numpy.typing import NDArray
 
 MIN_SIMILARITY = 0.5
 """A Watch history entry matches a query by meaning when the cosine similarity of their
-vectors is at least this. Tuned against FakeEmbedder only; retune for the real model."""
+vectors is at least this. Depends on the embedding model: retune when changing it. With
+paraphrase-multilingual-MiniLM-L12-v2 over a real 6,000-video history, "ultra running"
+matched 70 videos at 0.5 (64 with a running word in the title, the rest running too),
+111 at 0.45; below 0.5, queries on subjects never watched ("sourdough") start matching
+terse, unrelated titles. Titles that name no subject stay out of reach ("MOAB240: UNTIL
+I BREAK | An Ultra Running Documentary" scores 0.43, a Barkley Marathons film 0.34)."""
 
 
 class VectorIndex:

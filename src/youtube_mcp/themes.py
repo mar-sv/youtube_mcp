@@ -19,11 +19,14 @@ from youtube_mcp.store import BARELY_WATCHED_PERCENT, Liked, Watched
 
 TOP_THEMES = 12
 MIN_THEME_VIDEOS = 5
-"""A Theme groups at least this many videos; smaller groups are left out."""
-MIN_SINGLE_THEME_COHESION = 0.5
-"""A lone group counts as a Theme only if its videos' mean pairwise cosine similarity
-reaches this; below it, it is unrelated videos lumped together. Depends on the embedding
-model: retune when changing it."""
+"""A Theme groups at least this many videos; smaller groups are left out. With the real
+model, 8 or more already hides the running Theme (11-13 videos) in a 2,600-signal history."""
+MIN_THEME_COHESION = 0.35
+"""A group counts as a Theme only if its videos' mean pairwise cosine similarity reaches
+this; below it, it is unrelated videos lumped together (HDBSCAN finds groups even among
+random vectors). Depends on the embedding model: retune when changing it. With
+paraphrase-multilingual-MiniLM-L12-v2, random groups of real videos score about 0.13
+(99th percentile 0.25 for 5 videos) and real Themes 0.46-0.97."""
 KEYWORDS = 5
 SAMPLES = 5
 
@@ -86,15 +89,19 @@ def themes(signals: Sequence[Signal], vectors: Mapping[str, NDArray[np.float32]]
 
 
 def _clusters(ids: list[str], points: NDArray[np.float64]) -> list[list[str]]:
-    """Groups of `ids` whose unit-length `points` are dense together; noise is dropped.
+    """Cohesive groups of `ids` whose unit-length `points` are dense together; noise and
+    groups of unrelated videos are dropped.
 
-    A single group is allowed only when no split into several is found (allowing it always
-    lets HDBSCAN lump every Theme and all noise into one when the noise is evenly spread),
-    and only if it is cohesive: HDBSCAN finds a single group even among unrelated videos.
+    A single group is allowed only when no split into several is found: allowing it always
+    lets HDBSCAN lump every Theme and all noise into one when the noise is evenly spread.
     """
     for single in (False, True):
         labels = (
-            HDBSCAN(min_cluster_size=MIN_THEME_VIDEOS, allow_single_cluster=single, copy=True)
+            HDBSCAN(
+                min_cluster_size=MIN_THEME_VIDEOS,
+                allow_single_cluster=single,
+                copy=True,
+            )
             .fit(points)
             .labels_
         )
@@ -102,13 +109,12 @@ def _clusters(ids: list[str], points: NDArray[np.float64]) -> list[list[str]]:
         for row, label in enumerate(labels):
             if label >= 0:
                 groups.setdefault(int(label), []).append(row)
-        if not groups:
-            continue
-        if single and any(
-            _cohesion(points[rows]) < MIN_SINGLE_THEME_COHESION for rows in groups.values()
-        ):
-            return []
-        return [[ids[r] for r in rows] for rows in groups.values()]
+        if groups:
+            return [
+                [ids[r] for r in rows]
+                for rows in groups.values()
+                if _cohesion(points[rows]) >= MIN_THEME_COHESION
+            ]
     return []
 
 

@@ -45,7 +45,7 @@ class TasteProfile(BaseModel):
         None,
         description=(
             "Set when the Taste signals (Watch history and Liked videos) could not be refreshed "
-            "(data may be stale), or when Themes are still being built."
+            "(data may be stale), or when Themes are still being built or unavailable."
         ),
     )
 

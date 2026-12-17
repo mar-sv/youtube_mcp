@@ -25,18 +25,12 @@ class Embedder(Protocol):
     def embed(self, texts: Sequence[str]) -> NDArray[np.float32]:
         """One vector per text, as rows of a (len(texts), dimensions) array.
 
+        Must be thread-safe: the background embedding and tool calls (search_history's
+        query) may call it at the same time.
+
         Raises EmbedderUnavailable when the model can't be used.
         """
         ...
-
-
-class UnavailableEmbedder:
-    """Placeholder until a real model is wired in: every call is unavailable."""
-
-    model = "unavailable"
-
-    def embed(self, texts: Sequence[str]) -> NDArray[np.float32]:
-        raise EmbedderUnavailable("No embedding model is installed.")
 
 
 def thread_runner(job: Callable[[], None]) -> None:

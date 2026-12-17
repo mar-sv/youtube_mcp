@@ -1,13 +1,17 @@
 """Themes in the taste profile: get_taste_profile through the MCP interface."""
 
+import zlib
+from collections.abc import Sequence
 from datetime import date, timedelta
 
+import numpy as np
 import pytest
 from fastmcp import Client
 from sklearn.cluster import HDBSCAN
 
 from tests.conftest import MakeServer
 from tests.fakes import FakeClock, FakeEmbedder, FakeSession, HeldRunner, entry
+from youtube_mcp.embedder import EmbedderUnavailable
 from youtube_mcp.session import HistoryEntry
 from youtube_mcp.store import Store
 
@@ -130,6 +134,37 @@ async def test_a_history_with_no_shared_subject_has_no_themes(
     assert found["notice"] is None
 
 
+class NoisyEmbedder:
+    """Random 384-d directions, like unrelated videos under a real model, except that
+    texts about running point (nearly) the same way."""
+
+    model = "noisy"
+
+    def embed(self, texts: Sequence[str]) -> np.ndarray:
+        rows = []
+        for text in texts:
+            v = np.random.default_rng(zlib.crc32(text.encode())).normal(size=384)
+            if "running" in text.casefold():
+                v = 0.1 * v + 10 * np.eye(384)[0]
+            rows.append(v)
+        return np.array(rows, np.float32)
+
+
+async def test_unrelated_videos_never_form_a_theme_beside_a_real_one(
+    make_server: MakeServer, session: FakeSession
+):
+    session.watch(
+        *(entry(f"odd{i:08d}", f"Unrelated thing {i}", f"Ch {i}") for i in range(200)),
+        *(running(n) for n in range(6)),
+    )
+    async with Client(make_server(embedder_=NoisyEmbedder())) as c:
+        found = await profile(c)
+
+    (theme,) = found["themes"]  # HDBSCAN may pull in a stray neighbour, nothing more
+    assert theme["videos"] in (6, 7)
+    assert "running" in theme["keywords"]
+
+
 async def test_a_failing_embedder_leaves_the_rest_of_the_profile_working(
     make_server: MakeServer, session: FakeSession, embedder: FakeEmbedder
 ):
@@ -141,6 +176,42 @@ async def test_a_failing_embedder_leaves_the_rest_of_the_profile_working(
     assert found["themes"] == []
     assert "still being built" in found["notice"]
     assert {ch["channel"] for ch in found["channels"]} >= {"Baker", "Runner 0"}
+
+
+async def test_a_model_that_fails_to_load_makes_themes_unavailable_and_nothing_else(
+    make_server: MakeServer, session: FakeSession, embedder: FakeEmbedder
+):
+    session.watch(*(running(n) for n in range(5)), *(baking(n) for n in range(5)))
+    embedder.error = EmbedderUnavailable("The embedding model failed to load: disk full")
+    async with Client(make_server()) as c:
+        found = await profile(c)
+        searched = await c.call_tool("search_history", {"query": "sourdough"})
+        recent = await c.call_tool("get_recent_watch_history", {})
+
+    assert found["themes"] == []
+    assert "Themes are unavailable" in found["notice"]
+    assert "disk full" in found["notice"]
+    assert "still being built" not in found["notice"]
+    assert {ch["channel"] for ch in found["channels"]} >= {"Baker", "Runner 0"}
+    assert searched.structured_content is not None
+    assert len(searched.structured_content["items"]) == 5
+    assert recent.structured_content is not None
+    assert len(recent.structured_content["items"]) == 10
+
+
+async def test_themes_appear_once_the_model_loads_after_failing(
+    make_server: MakeServer, session: FakeSession, embedder: FakeEmbedder, clock: FakeClock
+):
+    session.watch(*(running(n) for n in range(5)), *(baking(n) for n in range(5)))
+    embedder.error = EmbedderUnavailable("offline")
+    async with Client(make_server()) as c:
+        await profile(c)
+        embedder.error = None
+        await c.call_tool("refresh", {})
+        found = await profile(c)
+
+    assert len(found["themes"]) == 2
+    assert found["notice"] is None
 
 
 async def test_lists_at_most_twelve_themes(make_server: MakeServer, session: FakeSession):
