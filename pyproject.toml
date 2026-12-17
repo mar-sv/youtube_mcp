@@ -5,10 +5,13 @@ description = "Local MCP server exposing YouTube taste data to Claude"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
+    "fastembed>=0.10.0",
     "fastmcp==4.2.9",
     "httpx>=0.29.0",
     "mcp>=2.3.0",
+    "numpy>=2.5.5",
     "pydantic>=2.14.4",
+    "scikit-learn>=1.10.0",
     "yt-dlp>=2026.1.1",
 ]
 

@@ -5,7 +5,7 @@ import threading
 from collections.abc import Callable
 from contextlib import closing
 from datetime import date, datetime, timedelta
-from itertools import islice
+from itertools import batched, islice
 from typing import Annotated
 
 from fastmcp import FastMCP
@@ -14,10 +14,13 @@ from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
 
 from youtube_mcp.data_api import SEARCH_MAX_RESULTS, DataApi, DataApiError, VideoDetails
+from youtube_mcp.embedder import Embedder, EmbedderUnavailable, Runner
+from youtube_mcp.semantic import VectorIndex
 from youtube_mcp.session import HistoryEntry, SessionExpired, SessionUnavailable, YouTubeSession
 from youtube_mcp.shorts import is_short
-from youtube_mcp.store import BARELY_WATCHED_PERCENT, Store, StoredWatch
+from youtube_mcp.store import BARELY_WATCHED_PERCENT, Store, StoredWatch, Watched
 from youtube_mcp.taste import TasteProfile, taste_profile
+from youtube_mcp.themes import Theme
 from youtube_mcp.video_ids import parse_video_id
 
 Clock = Callable[[], datetime]
@@ -39,6 +42,13 @@ WATCH_HISTORY_SOURCE = "watch_history"
 LIKED_SOURCE = "liked_videos"
 HOME_FEED_ENTRIES = 50
 """get_home_feed reads this many home feed entries: one Data API details batch."""
+EMBED_BATCH = 64
+"""Taste signals embedded per Embedder call; each batch is stored as it completes."""
+THEMES_BUILDING = (
+    "Themes are still being built from the Taste signals; ask again in a minute or two."
+)
+THEMES_UNAVAILABLE = "Themes are unavailable: {}"
+EMBEDDING_FAILED = "embedding the Taste signals failed unexpectedly (see the server log)."
 
 
 class VideoItem(BaseModel):
@@ -162,10 +172,71 @@ class RefreshResult(BaseModel):
 
 
 def create_server(
-    *, store: Store, session: YouTubeSession, data_api: DataApi, clock: Clock
+    *,
+    store: Store,
+    session: YouTubeSession,
+    data_api: DataApi,
+    clock: Clock,
+    embedder: Embedder,
+    runner: Runner,
 ) -> FastMCP:
+    """Build the server. `runner` runs embedding of Taste signals, then building Themes,
+    in the background: once now, and after each successful refresh."""
     mcp = FastMCP("youtube-mcp", mask_error_details=True)
     refresh_lock = threading.Lock()  # one refresh at a time; FastMCP runs tools in threads
+    embed_lock = threading.Lock()  # one background job (embedding, then Themes) at a time
+    profile_lock = threading.Lock()
+    # Store revision, profile without Themes (channels only)
+    profile_cache: tuple[int, TasteProfile] | None = None
+    # Store revision they were built at, Themes; None until first built
+    themes_cache: tuple[int, list[Theme]] | None = None
+    unavailable: str | None = None  # why the Embedder failed in the last embedding run
+    search_lock = threading.Lock()
+    # Store revision, Watch history by id, its vectors (None while still being built)
+    search_cache: tuple[int, dict[str, Watched], VectorIndex | None] | None = None
+
+    def update_themes() -> None:
+        """Background job: embed the Taste signals that have no vector yet, then rebuild
+        the Themes if the stored Taste signals changed since they were last built.
+        Clustering takes seconds on a real history, so tool calls never do it."""
+        with embed_lock:
+            if embed_missing():
+                build_themes()
+
+    def embed_missing() -> bool:
+        """Embed the Taste signals that have no vector for the Embedder's model yet;
+        return whether every one now has one."""
+        nonlocal unavailable
+        try:
+            missing = store.missing_embeddings(embedder.model)
+            for batch in batched(missing, EMBED_BATCH, strict=False):
+                ids = [i for i, _ in batch]
+                store.store_embeddings(embedder.model, ids, embedder.embed([t for _, t in batch]))
+        except EmbedderUnavailable as e:
+            unavailable = str(e)
+            log.warning("Embedding Taste signals skipped: %s", e)
+            return False
+        except Exception:
+            unavailable = EMBEDDING_FAILED
+            log.exception("Embedding Taste signals failed")
+            return False
+        unavailable = None
+        return True
+
+    def build_themes() -> None:
+        nonlocal themes_cache
+        revision = store.revision  # read first: a change while building rebuilds next time
+        if themes_cache is not None and themes_cache[0] == revision:
+            return
+        try:
+            built = taste_profile(
+                store.all_watched(), store.all_liked(), store.embeddings(embedder.model)
+            ).themes
+        except Exception:
+            log.exception("Building Themes failed")
+            return
+        with profile_lock:
+            themes_cache = (revision, built)
 
     failure: tuple[datetime, str] | None = None  # last failed automatic refresh: when, notice
 
@@ -223,6 +294,7 @@ def create_server(
         history_added = refresh_history()
         liked_added, liked_removed = refresh_liked()
         failure = None
+        runner(update_themes)
         return RefreshResult(
             watch_history_added=history_added,
             watch_history_total=store.count_watched(),
@@ -550,21 +622,31 @@ def create_server(
         query: Annotated[
             str,
             Field(
-                description="Keywords matched against titles and channel names, e.g. 'rust async'.",
+                description=(
+                    "Words or a subject, matched against titles and channel names, "
+                    "e.g. 'rust async' or 'ultra running'."
+                ),
                 min_length=1,
                 max_length=200,
             ),
         ],
         limit: Annotated[int, Field(description="Most results to return.", ge=1, le=50)] = 10,
     ) -> HistorySearch:
-        """Search the user's YouTube Watch history (Seen videos) by keyword.
+        """Search the user's YouTube Watch history (Seen videos) by keyword and by meaning.
 
-        Every word must match a title or channel word (as a prefix); best matches first.
+        Keyword matches come first: every word must match a title or channel word (as a
+        prefix), best matches first. Then videos about the same subject by meaning, even
+        with no shared words (e.g. 'ultra running' also finds "A Moab 240 Ultramarathon
+        Documentary" or the Swedish "Vårt FÖRSTA Ultramaraton"), most similar first; right
+        after a refresh these may be missing for a minute or two. Titles that don't name
+        their subject may be missed by meaning.
         Use it to find "that video about X I watched". Shorts are included on purpose: the
         Watch history is a record of what was watched, not a suggestion.
         """
         notice = refresh_if_stale()
         found = store.search_watched(query, limit + 1)
+        if len(found) <= limit:
+            found += similar_watched(query, exclude={w.id for w in found})
         items = [
             HistoryItem(
                 id=w.id,
@@ -582,6 +664,32 @@ def create_server(
             else None
         )
         return HistorySearch(items=items, hint=hint, notice=notice)
+
+    def similar_watched(query: str, exclude: set[str]) -> list[Watched]:
+        """Watch history entries close in meaning to `query`, most similar first, leaving
+        out `exclude`. Empty while vectors are still being built or the Embedder fails."""
+        nonlocal search_cache
+        with search_lock:
+            revision = store.revision
+            if search_cache is None or search_cache[0] != revision:
+                watched = {w.id: w for w in store.all_watched()}
+                index = None
+                if not store.missing_embeddings(embedder.model):
+                    vectors = store.embeddings(embedder.model)
+                    index = VectorIndex({i: vectors[i] for i in watched if i in vectors})
+                search_cache = (revision, watched, index)
+            _, watched, index = search_cache
+        if index is None:
+            return []
+        try:
+            (vector,) = embedder.embed([query])
+        except EmbedderUnavailable as e:
+            log.warning("Search by meaning skipped: %s", e)
+            return []
+        except Exception:
+            log.exception("Search by meaning failed")
+            return []
+        return [watched[i] for i in index.similar(vector) if i not in exclude]
 
     @mcp.tool(
         annotations=ToolAnnotations(
@@ -678,17 +786,36 @@ def create_server(
         )
     )
     def get_taste_profile() -> TasteProfile:
-        """Summarise the user's YouTube taste: top channels and topics from the Watch
-        history and Liked videos, weighted towards recent viewing, Liked videos counting
-        more than plain watches. Shorts and Music plays don't count.
+        """Summarise the user's YouTube taste: top channels, and Themes (groups of videos
+        about the same subject, even across many channels) from the Watch history and Liked
+        videos, weighted towards recent viewing, Liked videos counting more than plain
+        watches. Shorts, Music plays and barely watched videos don't count.
 
-        Call it first when suggesting videos, instead of loading the whole Watch history.
+        Themes are unnamed: name each one yourself from its sample titles and keywords
+        (e.g. "ultra/trail running"). Call it first when suggesting videos, instead of
+        loading the whole Watch history.
         """
-        notice = refresh_if_stale()
-        found = taste_profile(store.all_watched(), store.all_liked())
-        found.notice = notice
+        nonlocal profile_cache
+        notices = [refresh_if_stale()]
+        with profile_lock:
+            revision = store.revision
+            if profile_cache is None or profile_cache[0] != revision:
+                profile_cache = (
+                    revision,
+                    taste_profile(store.all_watched(), store.all_liked(), vectors=None),
+                )
+            found = profile_cache[1].model_copy()
+            if unavailable:
+                notices.append(THEMES_UNAVAILABLE.format(unavailable))
+            elif themes_cache is None:
+                notices.append(THEMES_BUILDING)
+            else:
+                # While the background job rebuilds them, the last built Themes still serve.
+                found.themes = themes_cache[1]
+        found.notice = " ".join(n for n in notices if n) or None
         return found
 
+    runner(update_themes)
     return mcp
 
 
