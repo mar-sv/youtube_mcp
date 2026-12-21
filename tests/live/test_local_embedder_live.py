@@ -14,7 +14,8 @@ from youtube_mcp.themes import MIN_THEME_COHESION
 
 pytestmark = pytest.mark.live
 
-# Stored text is "title — channel" (Store.missing_embeddings).
+# Stored text is "title — channel", then topics and tags once fetched (store.embedding_text);
+# these are the title-and-channel form, as embedded without a Data API key.
 ULTRA = "Keep The Pace - A Moab 240 Ultramarathon Documentary — Wynn Media"
 UTMB = "UTMB 2024 race highlights — UTMB World Series"
 SWEDISH = "ULTRAVASAN 92km | Vårt FÖRSTA Ultramaraton — AP Athletics"

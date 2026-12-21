@@ -17,6 +17,7 @@ async def test_get_video_by_bare_id_returns_details(client: Client):
         "tags": ["rick astley", "80s"],
         "description": "The official video.",
         "duration_seconds": 213,
+        "topics": ["Music", "Pop music"],
         "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
     }
 

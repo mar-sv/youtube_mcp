@@ -1,7 +1,7 @@
 from fastmcp import Client, FastMCP
 
 from tests.conftest import MakeServer
-from tests.fakes import FakeDataApi, FakeSession, entry, video
+from tests.fakes import FakeDataApi, FakeSession, HeldRunner, entry, video
 
 QUERY = "rust async"
 
@@ -159,7 +159,8 @@ async def test_seen_videos_cost_no_detail_lookup(make_server: MakeServer, sessio
     session.watch(entry("aaaaaaaaaaa", "Seen"))
     api = search_api(video("aaaaaaaaaaa"), video("bbbbbbbbbbb"))
 
-    await search(make_server(api))
+    # Held: the background job fetches Taste signals' details, which is not the tool's spend.
+    await search(make_server(api, runner=HeldRunner()))
 
     assert api.calls == [["bbbbbbbbbbb"]]
 

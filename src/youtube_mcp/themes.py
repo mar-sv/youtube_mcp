@@ -1,7 +1,8 @@
 """Themes: groups of Taste signals about the same subject, regardless of channel.
 
-Found by density clustering (HDBSCAN) of the signals' vectors, then joined by left-out
-videos close to a Theme (ADR 0003). Pure: the caller supplies weighted signals and vectors.
+Found by density clustering (HDBSCAN) of the signals' vectors, merging groups about the
+same subject, then joined by left-out videos close to a Theme (ADR 0003). Pure: the caller
+supplies weighted signals and vectors.
 """
 
 import re
@@ -27,6 +28,17 @@ this; below it, it is unrelated videos lumped together (HDBSCAN finds groups eve
 random vectors). Depends on the embedding model: retune when changing it. With
 paraphrase-multilingual-MiniLM-L12-v2, random groups of real videos score about 0.13
 (99th percentile 0.25 for 5 videos) and real Themes 0.46-0.97."""
+MIN_SAMPLES = 2
+"""HDBSCAN's min_samples: a video is in a dense region when it has this many close
+neighbours. The default (MIN_THEME_VIDEOS) kept only the tightest cores; with 2, on a
+real history scored against 650 labelled videos (scripts/eval_themes.py), mean F1 rose
+from 0.47 to 0.66 and subjects found from 13 to 19 of 20, but one subject then comes out
+as several groups: see MERGE_SIMILARITY (#24)."""
+MERGE_SIMILARITY = 0.75
+"""Groups whose centroids are at least this cosine-similar are one subject and merged,
+most similar pair first. On the labelled history 0.75 merged 93 groups into 76 and raised
+mean F1 from 0.66 to 0.69; at 0.7 and below unrelated subjects merged and precision fell.
+Depends on the embedding model and text: retune when changing them."""
 ATTACH_SIMILARITY = 0.55
 """A video HDBSCAN leaves out joins the Theme whose centroid it is most similar to, if
 the cosine similarity reaches this. HDBSCAN keeps only dense cores: on a real history it
@@ -110,7 +122,7 @@ def _ranked_groups(
     points = np.stack([vectors[i] for i in ids]).astype(np.float64)
     norms = np.linalg.norm(points, axis=1, keepdims=True)
     points /= np.where(norms == 0, 1.0, norms)
-    groups = _attach_leftovers(_clusters(ids, points), ids, points)
+    groups = _attach_leftovers(_merged(_clusters(ids, points), ids, points), ids, points)
     weights = [sum(s.weight for i in g for s in by_id[i]) for g in groups]
     return [g for _, g in sorted(zip(weights, groups, strict=True), key=lambda p: -p[0])]
 
@@ -126,6 +138,7 @@ def _clusters(ids: list[str], points: NDArray[np.float64]) -> list[list[str]]:
         labels = (
             HDBSCAN(
                 min_cluster_size=MIN_THEME_VIDEOS,
+                min_samples=MIN_SAMPLES,
                 allow_single_cluster=single,
                 copy=True,
             )
@@ -143,6 +156,28 @@ def _clusters(ids: list[str], points: NDArray[np.float64]) -> list[list[str]]:
                 if _cohesion(points[rows]) >= MIN_THEME_COHESION
             ]
     return []
+
+
+def _merged(
+    groups: list[list[str]], ids: list[str], points: NDArray[np.float64]
+) -> list[list[str]]:
+    """`groups`, with every pair whose centroids reach MERGE_SIMILARITY merged, most
+    similar pair first; a merged group's centroid is that of all its videos."""
+    row = {i: r for r, i in enumerate(ids)}
+    merged = [list(g) for g in groups]
+    sums = [points[[row[i] for i in g]].sum(axis=0) for g in merged]
+    while len(merged) > 1:
+        centroids = np.stack(sums)
+        centroids /= np.linalg.norm(centroids, axis=1, keepdims=True)
+        similarity = centroids @ centroids.T
+        np.fill_diagonal(similarity, -1.0)
+        a, b = np.unravel_index(int(similarity.argmax()), similarity.shape)
+        if similarity[a, b] < MERGE_SIMILARITY:
+            break
+        a, b = min(a, b), max(a, b)
+        merged[a] += merged.pop(b)
+        sums[a] = sums[a] + sums.pop(b)
+    return merged
 
 
 def _attach_leftovers(

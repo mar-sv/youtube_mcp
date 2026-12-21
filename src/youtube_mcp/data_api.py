@@ -2,6 +2,7 @@
 
 import re
 from typing import Any, Protocol
+from urllib.parse import unquote
 
 import httpx
 from pydantic import BaseModel, Field, computed_field
@@ -16,6 +17,11 @@ class VideoDetails(BaseModel):
     tags: list[str]
     description: str
     duration_seconds: int | None = Field(description="None when unknown, e.g. live streams.")
+    topics: list[str] = Field(
+        default=[],
+        description="YouTube's topic categories for the video (Wikipedia article names, "
+        "e.g. 'Physical fitness'); often coarse.",
+    )
 
     @computed_field
     @property
@@ -107,7 +113,9 @@ class HttpDataApi:
         videos: list[VideoDetails] = []
         for start in range(0, len(ids), BATCH_SIZE):
             batch = ids[start : start + BATCH_SIZE]
-            body = self._get("/videos", part="snippet,contentDetails", id=",".join(batch))
+            body = self._get(
+                "/videos", part="snippet,contentDetails,topicDetails", id=",".join(batch)
+            )
             videos.extend(_video(item) for item in body.get("items", []))
         return videos
 
@@ -158,4 +166,8 @@ def _video(item: dict[str, Any]) -> VideoDetails:
         tags=snippet.get("tags", []),
         description=snippet.get("description", ""),
         duration_seconds=parse_duration(item.get("contentDetails", {}).get("duration", "")),
+        topics=[
+            unquote(url.rsplit("/", 1)[-1]).replace("_", " ")
+            for url in item.get("topicDetails", {}).get("topicCategories", [])
+        ],
     )

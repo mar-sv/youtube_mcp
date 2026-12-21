@@ -5,7 +5,7 @@ from fastmcp import Client
 from fastmcp.exceptions import ToolError
 
 from tests.conftest import MakeServer
-from tests.fakes import FakeClock, FakeDataApi, FakeSession, entry
+from tests.fakes import FakeClock, FakeDataApi, FakeSession, HeldRunner, entry
 
 
 async def liked(c: Client, **args: object) -> dict:
@@ -178,7 +178,8 @@ async def test_get_liked_leaves_out_shorts_without_spending_quota(
     short_duration = entry("ttttttttttt", "Quick clip").model_copy(update={"duration_seconds": 45})
     session.like(short_url, entry("aaaaaaaaaaa", "Full video"), short_duration)
     data_api = FakeDataApi()
-    async with Client(make_server(data_api)) as c:
+    # Held: the background job fetches Taste signals' details, which is not the tool's spend.
+    async with Client(make_server(data_api, runner=HeldRunner())) as c:
         one = await liked(c, limit=1)
         everything = await liked(c)
 
