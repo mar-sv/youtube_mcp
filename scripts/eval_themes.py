@@ -1,0 +1,87 @@
+"""Score the Themes clustering against hand-labelled videos.
+
+Usage: uv run python scripts/eval_themes.py [labels.tsv]
+
+Reads the real Store and its stored vectors; embeds nothing. The labels file (default
+~/.youtube_mcp/theme_labels.tsv: it holds Watch history, so it stays out of the repo) is
+tab-separated with a header, one video per line: label, id, title, channel. The label is a
+subject name, `-` for a video that belongs to no subject, or `?` for one too ambiguous to
+score. Only label and id are read.
+
+Each subject is matched to the group that scores the highest F1 against it. Precision
+counts labelled videos only: unlabelled and `?` videos in a group are ignored.
+"""
+
+import sqlite3
+import sys
+from pathlib import Path
+
+from youtube_mcp.store import Store, default_path
+from youtube_mcp.taste import taste_signals
+from youtube_mcp.themes import TOP_THEMES, theme_members
+
+MIN_SUBJECT_VIDEOS = 5
+"""Subjects with fewer labelled videos are listed but kept out of the averages."""
+
+
+def main() -> None:
+    labels_path = (
+        Path(sys.argv[1]) if len(sys.argv) > 1 else default_path().parent / "theme_labels.tsv"
+    )
+    label_of: dict[str, str] = {}
+    for line in labels_path.read_text(encoding="utf-8").splitlines()[1:]:
+        label, video_id = line.split("\t")[:2]
+        if label != "?":
+            label_of[video_id] = label
+
+    store = Store(default_path())
+    (model,) = (
+        sqlite3.connect(default_path())
+        .execute("SELECT model FROM embeddings GROUP BY model ORDER BY count(*) DESC LIMIT 1")
+        .fetchone()
+    )
+    groups = theme_members(
+        taste_signals(store.all_watched(), store.all_liked()), store.embeddings(model)
+    )
+    counted = {i for g in groups for i in g}
+
+    subjects: dict[str, set[str]] = {}
+    for video_id, label in label_of.items():
+        if label != "-":
+            subjects.setdefault(label, set()).add(video_id)
+    labelled = [{i for i in g if i in label_of} for g in groups]
+
+    print(f"{len(groups)} groups, {len(counted)} videos in them; {len(label_of)} labelled")
+    print(f"{'subject':<15}{'n':>4}{'prec':>6}{'rec':>6}{'f1':>6}{'rank':>6}{'split':>6}")
+    rows: list[tuple[float, float, float]] = []
+    for name, members in sorted(subjects.items(), key=lambda s: -len(s[1])):
+        best = (0.0, 0.0, 0.0, 0)
+        for rank, group in enumerate(labelled, start=1):
+            hits = len(group & members)
+            if hits:
+                precision, recall = hits / len(group), hits / len(members)
+                f1 = 2 * precision * recall / (precision + recall)
+                if f1 > best[2]:
+                    best = (precision, recall, f1, rank)
+        # Groups holding at least 2 of the subject's videos: more than 1 means it is split.
+        split = sum(len(g & members) >= 2 for g in labelled)
+        precision, recall, f1, rank = best
+        small = len(members) < MIN_SUBJECT_VIDEOS
+        if not small:
+            rows.append((precision, recall, f1))
+        shown = f"{rank}{'' if rank <= TOP_THEMES else '*'}" if rank else "-"
+        print(
+            f"{name:<15}{len(members):>4}{precision:>6.2f}{recall:>6.2f}{f1:>6.2f}"
+            f"{shown:>6}{split:>6}{'  (not averaged)' if small else ''}"
+        )
+    if rows:
+        mean = [sum(r[k] for r in rows) / len(rows) for k in range(3)]
+        print(f"{'MEAN':<15}{'':>4}{mean[0]:>6.2f}{mean[1]:>6.2f}{mean[2]:>6.2f}")
+    none = {i for i, label in label_of.items() if label == "-"}
+    in_group = sum(len(g & none) for g in labelled)
+    print(f"`-` videos put in a group: {in_group} of {len(none)}")
+    print(f"rank: the matched group's place by weight; * = outside the top {TOP_THEMES}")
+
+
+if __name__ == "__main__":
+    main()

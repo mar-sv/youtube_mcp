@@ -74,10 +74,36 @@ class Signal:
 def themes(signals: Sequence[Signal], vectors: Mapping[str, NDArray[np.float32]]) -> list[Theme]:
     """The top Themes among `signals`, best first. Barely watched entries and signals
     without a vector don't count; videos that fit no group are left out."""
+    by_id = _counted(signals, vectors)
+    ranked = _ranked_groups(by_id, vectors)[:TOP_THEMES]
+    words = {i: _keywords_of(sigs[0].video) for i, sigs in by_id.items()}
+    overall = Counter(w for ws in words.values() for w in ws)
+    return [_theme([by_id[i] for i in g], words, overall, len(by_id)) for g in ranked]
+
+
+def theme_members(
+    signals: Sequence[Signal], vectors: Mapping[str, NDArray[np.float32]]
+) -> list[list[str]]:
+    """The video ids of every group `themes` ranks, best first: its Themes are the first
+    TOP_THEMES of these. For measuring the clustering against labelled videos."""
+    return _ranked_groups(_counted(signals, vectors), vectors)
+
+
+def _counted(
+    signals: Sequence[Signal], vectors: Mapping[str, NDArray[np.float32]]
+) -> dict[str, list[Signal]]:
+    """The signals that count toward Themes, by video id."""
     by_id: dict[str, list[Signal]] = {}
     for s in signals:
         if s.video.id in vectors and not _barely_watched(s.video):
             by_id.setdefault(s.video.id, []).append(s)
+    return by_id
+
+
+def _ranked_groups(
+    by_id: dict[str, list[Signal]], vectors: Mapping[str, NDArray[np.float32]]
+) -> list[list[str]]:
+    """Every group found among `by_id`'s videos, highest summed signal weight first."""
     ids = list(by_id)
     if len(ids) < MIN_THEME_VIDEOS:
         return []
@@ -85,12 +111,8 @@ def themes(signals: Sequence[Signal], vectors: Mapping[str, NDArray[np.float32]]
     norms = np.linalg.norm(points, axis=1, keepdims=True)
     points /= np.where(norms == 0, 1.0, norms)
     groups = _attach_leftovers(_clusters(ids, points), ids, points)
-    words = {i: _keywords_of(by_id[i][0].video) for i in ids}
-    overall = Counter(w for i in ids for w in words[i])
     weights = [sum(s.weight for i in g for s in by_id[i]) for g in groups]
-    ranked = [g for _, g in sorted(zip(weights, groups, strict=True), key=lambda p: -p[0])]
-    ranked = ranked[:TOP_THEMES]
-    return [_theme([by_id[i] for i in g], words, overall, len(ids)) for g in ranked]
+    return [g for _, g in sorted(zip(weights, groups, strict=True), key=lambda p: -p[0])]
 
 
 def _clusters(ids: list[str], points: NDArray[np.float64]) -> list[list[str]]:
