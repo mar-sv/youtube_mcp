@@ -203,8 +203,9 @@ def create_server(
     search_cache: tuple[int, dict[str, Watched], VectorIndex | None] | None = None
 
     def update_themes() -> None:
-        """Background job: embed the Taste signals that have no vector yet, then rebuild
-        the Themes if the stored Taste signals changed since they were last built.
+        """Background job: fetch the details of Taste signals that have none, embed those
+        with no up-to-date vector, then rebuild the Themes if the stored Taste signals
+        changed since they were last built.
         Clustering takes seconds on a real history, so tool calls never do it."""
         with embed_lock:
             fetch_missing_details()
@@ -229,8 +230,8 @@ def create_server(
             log.exception("Fetching Taste signals' details failed")
 
     def embed_missing() -> bool:
-        """Embed the Taste signals that have no vector for the Embedder's model yet;
-        return whether every one now has one."""
+        """Embed the Taste signals whose vector for the Embedder's model is missing or
+        was embedded from other text; return whether every one is now up to date."""
         nonlocal unavailable
         try:
             missing = store.missing_embeddings(embedder.model)

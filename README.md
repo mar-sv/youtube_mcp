@@ -33,7 +33,8 @@ current UTC offset, so Watch days are your local days.
   being built and `search_history` matches keywords only. New videos are embedded after each
   refresh. With `YOUTUBE_API_KEY` set, each video's topics and tags are fetched first (1 quota
   unit per 50 videos, once per video) and embedded with its title and channel, which places
-  videos with terse titles in the right Theme; without a key, only title and channel are used. If the model can't be loaded (e.g. no network on first start), Themes are reported as
+  videos with terse titles in the right Theme; without a key, only title and channel are used.
+  If the model can't be loaded (e.g. no network on first start), Themes are reported as
   unavailable until the server restarts; everything else works.
 - **First refresh** imports all the Watch history and Liked videos YouTube shows. With years of
   history this can take minutes, and it runs inside whichever call triggers it (usually the first

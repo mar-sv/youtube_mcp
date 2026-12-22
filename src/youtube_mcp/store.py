@@ -177,10 +177,12 @@ class Store:
             self._db.execute("ALTER TABLE watch_history ADD COLUMN watched_percent INTEGER")
             # Stored entries have no progress yet: read the whole feed once more to fill it.
             self._db.execute("DELETE FROM marks WHERE name = ?", (_BACKFILLED,))
-        # Details cached before topics were fetched: drop them, to fetch them again.
-        self._db.execute("DELETE FROM video_details WHERE json_type(details, '$.topics') IS NULL")
         columns = {row[1] for row in self._db.execute("PRAGMA table_info(embeddings)")}
-        if "text" not in columns:
+        if "text" not in columns:  # a Store from before #24
+            # Details cached before topics were fetched: drop them, to fetch them again.
+            self._db.execute(
+                "DELETE FROM video_details WHERE json_type(details, '$.topics') IS NULL"
+            )
             self._db.execute("ALTER TABLE embeddings ADD COLUMN text TEXT")
             # Earlier vectors were all embedded from title and channel (`embedding_text`
             # without details): record that, so only videos whose text changes are redone.

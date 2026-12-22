@@ -22,8 +22,6 @@ def main() -> None:
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
-    # httpx logs every request URL at INFO, and Data API URLs carry the key.
-    logging.getLogger("httpx").setLevel(logging.WARNING)
     embedder = LocalEmbedder(default_cache_dir())
     # Load (or first download) the model in the background, even when nothing is left to
     # embed, so that search_history's first query doesn't wait for it.

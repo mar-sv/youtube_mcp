@@ -1,14 +1,16 @@
 """Themes from richer text (#24): Taste signals' details (topics, tags) are fetched in the
 background and embedded with title and channel; groups about one subject are merged."""
 
+import logging
 import sqlite3
 from pathlib import Path
 
+import httpx
 from fastmcp import Client
 
 from tests.conftest import MakeServer
 from tests.fakes import FakeDataApi, FakeEmbedder, FakeSession, entry, video
-from youtube_mcp.data_api import ApiKeyMissing, QuotaExceeded, VideoDetails
+from youtube_mcp.data_api import ApiKeyMissing, HttpDataApi, QuotaExceeded, VideoDetails
 from youtube_mcp.store import Store
 
 
@@ -133,6 +135,7 @@ async def test_vectors_stored_before_texts_were_recorded_are_not_redone(
 ):
     session.watch(*(entry(f"run{n:08d}", f"Trail running {n}", f"Runner {n}") for n in range(5)))
     session.watch(entry("nochannel01", "Lonely video", ""))
+    session.like(entry("liked000001", "Loved bagels", "Baker"))  # liked, never watched
     async with Client(make_server(FakeDataApi(error=ApiKeyMissing()))) as c:
         await c.call_tool("refresh", {})
     embedded = len(embedder.embedded)
@@ -142,7 +145,7 @@ async def test_vectors_stored_before_texts_were_recorded_are_not_redone(
     db.close()
 
     assert Store(tmp_path / "youtube_mcp.db").missing_embeddings(embedder.model) == []
-    assert embedded == 6
+    assert embedded == 7
 
 
 async def test_details_cached_before_topics_existed_are_fetched_again(
@@ -152,8 +155,9 @@ async def test_details_cached_before_topics_existed_are_fetched_again(
     session.watch(terse(0))
     old = video("terse000000").model_dump_json(exclude={"topics"})
     db = sqlite3.connect(path)
-    Store(path)  # create the schema
+    Store(path)  # create the schema, then make it a Store from before #24
     with db:
+        db.execute("ALTER TABLE embeddings DROP COLUMN text")
         db.execute(
             "INSERT INTO video_details (id, details, fetched_at) VALUES (?, ?, '2025-01-01')",
             ("terse000000", old),
@@ -165,3 +169,50 @@ async def test_details_cached_before_topics_existed_are_fetched_again(
 
     assert api.calls == [["terse000000"]]
     assert embedder.embedded == ["King of the desert 0 — Film 0. Running"]
+
+
+class QuotaAfter(FakeDataApi):
+    """Answers `calls` batches, then reports the quota used up."""
+
+    def __init__(self, videos: list[VideoDetails], calls: int):
+        super().__init__(videos)
+        self.left = calls
+
+    def get_videos(self, ids: list[str]) -> list[VideoDetails]:
+        if self.left == 0:
+            raise QuotaExceeded()
+        self.left -= 1
+        return super().get_videos(ids)
+
+
+async def test_details_fetched_before_the_quota_ran_out_are_kept_and_the_rest_fetched_later(
+    make_server: MakeServer, session: FakeSession, embedder: FakeEmbedder
+):
+    session.watch(*(terse(n) for n in range(60)))
+    known = [details(f"terse{n:06d}", ["Running"], []) for n in range(60)]
+    async with Client(make_server(QuotaAfter(known, calls=1))) as c:
+        await c.call_tool("refresh", {})
+    with_topics = sum(t.endswith(". Running") for t in embedder.embedded)
+    later = FakeDataApi(known)
+    async with Client(make_server(later)) as c:
+        await profile(c)
+
+    assert with_topics == 50
+    assert [len(batch) for batch in later.calls] == [10]
+    assert sum(t.endswith(". Running") for t in embedder.embedded) == 60
+
+
+async def test_a_failing_data_api_never_puts_the_key_in_the_log(
+    make_server: MakeServer, session: FakeSession, caplog
+):
+    session.watch(*(entry(f"run{n:08d}", f"Trail running {n}", f"Runner {n}") for n in range(5)))
+    api = HttpDataApi(
+        "SECRETKEY", transport=httpx.MockTransport(lambda request: httpx.Response(503))
+    )
+    with caplog.at_level(logging.DEBUG):
+        async with Client(make_server(api)) as c:
+            found = await profile(c)
+
+    assert [t["videos"] for t in found["themes"]] == [5]
+    assert "HTTP 503" in caplog.text
+    assert "SECRETKEY" not in caplog.text

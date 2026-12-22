@@ -2,7 +2,9 @@
 
 Usage: uv run python scripts/eval_themes.py [labels.tsv]
 
-Reads the real Store and its stored vectors; embeds nothing. The labels file (default
+Reads the real Store and its stored vectors for the production model; embeds and fetches
+nothing, so run the server first to bring the vectors up to date (opening the Store also
+migrates it, as the server would). The labels file (default
 ~/.youtube_mcp/theme_labels.tsv: it holds Watch history, so it stays out of the repo) is
 tab-separated with a header, one video per line: label, id, title, channel. The label is a
 subject name, `-` for a video that belongs to no subject, or `?` for one too ambiguous to
@@ -12,10 +14,10 @@ Each subject is matched to the group that scores the highest F1 against it. Prec
 counts labelled videos only: unlabelled and `?` videos in a group are ignored.
 """
 
-import sqlite3
 import sys
 from pathlib import Path
 
+from youtube_mcp.local_embedder import MODEL
 from youtube_mcp.store import Store, default_path
 from youtube_mcp.taste import taste_signals
 from youtube_mcp.themes import TOP_THEMES, theme_members
@@ -35,13 +37,8 @@ def main() -> None:
             label_of[video_id] = label
 
     store = Store(default_path())
-    (model,) = (
-        sqlite3.connect(default_path())
-        .execute("SELECT model FROM embeddings GROUP BY model ORDER BY count(*) DESC LIMIT 1")
-        .fetchone()
-    )
     groups = theme_members(
-        taste_signals(store.all_watched(), store.all_liked()), store.embeddings(model)
+        taste_signals(store.all_watched(), store.all_liked()), store.embeddings(MODEL)
     )
     counted = {i for g in groups for i in g}
 

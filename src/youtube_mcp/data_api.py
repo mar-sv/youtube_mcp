@@ -1,5 +1,6 @@
 """YouTube Data API adapter: public search and video details."""
 
+import logging
 import re
 from typing import Any, Protocol
 from urllib.parse import unquote
@@ -70,6 +71,9 @@ class DataApi(Protocol):
         ...
 
 
+# httpx logs every request URL at INFO, and Data API URLs carry the key.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+
 API_URL = "https://www.googleapis.com/youtube/v3"
 BATCH_SIZE = 50  # videos.list accepts at most 50 IDs; each call costs 1 quota unit
 SEARCH_MAX_RESULTS = 50  # search.list returns at most 50 per page; each call costs 100 units
@@ -136,7 +140,13 @@ class HttpDataApi:
     def _get(self, path: str, **params: str) -> dict[str, Any]:
         if not self._key:
             raise ApiKeyMissing()
-        response = self._http.get(path, params={**params, "key": self._key})
+        try:
+            response = self._http.get(path, params={**params, "key": self._key})
+        except httpx.HTTPError as e:
+            # Its message may name the request URL, which carries the key.
+            raise DataApiError(
+                f"The YouTube Data API could not be reached ({type(e).__name__})."
+            ) from None
         if response.is_success:
             return response.json()
         reasons = _error_reasons(response)
@@ -144,8 +154,7 @@ class HttpDataApi:
             raise QuotaExceeded()
         if reasons & _KEY_REASONS:
             raise ApiKeyInvalid()
-        response.raise_for_status()
-        raise AssertionError("unreachable")
+        raise DataApiError(f"The YouTube Data API request failed (HTTP {response.status_code}).")
 
 
 def _error_reasons(response: httpx.Response) -> set[str]:

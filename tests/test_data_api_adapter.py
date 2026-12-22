@@ -178,3 +178,23 @@ async def test_search_without_key_is_a_fixable_tool_error(make_server: Callable[
         with pytest.raises(ToolError, match="YOUTUBE_API_KEY is not set"):
             await c.call_tool("search_youtube", {"query": "rust"})
     assert seen == []
+
+
+@pytest.mark.parametrize(
+    "transport",
+    [
+        httpx.MockTransport(lambda request: httpx.Response(503, text="Backend Error")),
+        httpx.MockTransport(lambda request: (_ for _ in ()).throw(httpx.ConnectError("down"))),
+    ],
+    ids=["server error", "unreachable"],
+)
+async def test_other_failures_are_tool_errors_that_never_show_the_key(
+    make_server: Callable[..., FastMCP], transport: httpx.MockTransport, caplog
+):
+    api = HttpDataApi("SECRETKEY", transport=transport)
+
+    with pytest.raises(ToolError, match="YouTube Data API") as raised:
+        await get_video(make_server(api), "dQw4w9WgXcQ")
+
+    assert "SECRETKEY" not in str(raised.value)
+    assert "SECRETKEY" not in caplog.text

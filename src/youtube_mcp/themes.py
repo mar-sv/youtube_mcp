@@ -27,7 +27,9 @@ MIN_THEME_COHESION = 0.35
 this; below it, it is unrelated videos lumped together (HDBSCAN finds groups even among
 random vectors). Depends on the embedding model: retune when changing it. With
 paraphrase-multilingual-MiniLM-L12-v2, random groups of real videos score about 0.13
-(99th percentile 0.25 for 5 videos) and real Themes 0.46-0.97."""
+(99th percentile 0.25 for 5 videos) and real Themes 0.46-0.97. Rechecked with topics and
+tags embedded (#24): random pairs score 0.16; on the labelled history 0.3, 0.35 and 0.4
+give the same mean F1 (0.66 before merging), 0.45 drops it to 0.58."""
 MIN_SAMPLES = 2
 """HDBSCAN's min_samples: a video is in a dense region when it has this many close
 neighbours. The default (MIN_THEME_VIDEOS) kept only the tightest cores; with 2, on a
@@ -43,7 +45,10 @@ ATTACH_SIMILARITY = 0.55
 """A video HDBSCAN leaves out joins the Theme whose centroid it is most similar to, if
 the cosine similarity reaches this. HDBSCAN keeps only dense cores: on a real history it
 put 13 of ~75 running videos in the running Theme; attaching at 0.55 brings in 46 at about
-83% precision. Depends on the embedding model: retune when changing it."""
+83% precision. Depends on the embedding model: retune when changing it. Rechecked with
+topics and tags embedded (#24): on the labelled history 0.5 and 0.45 trade precision for
+recall at the same mean F1 (0.66 before merging) and put fewer distinct subjects in the
+top 12; 0.6 lowers F1 to 0.63."""
 KEYWORDS = 5
 SAMPLES = 5
 
