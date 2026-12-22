@@ -65,13 +65,19 @@ CREATE TABLE IF NOT EXISTS refreshes (
     source TEXT PRIMARY KEY,
     refreshed_at TEXT NOT NULL
 );
--- Vectors of Taste signals' "title — channel" text, per embedding model (ADR 0003).
+-- Vectors of Taste signals, per embedding model (ADR 0003).
+-- text: what was embedded (`embedding_text`); a vector whose text is outdated is redone.
 -- vector: little-endian float32 array.
 CREATE TABLE IF NOT EXISTS embeddings (
     video_id TEXT NOT NULL,
     model TEXT NOT NULL,
     vector BLOB NOT NULL,
+    text TEXT,
     PRIMARY KEY (video_id, model)
+);
+-- Videos the Data API returned no details for (deleted or private): not asked again.
+CREATE TABLE IF NOT EXISTS unavailable_videos (
+    id TEXT PRIMARY KEY
 );
 -- One-off facts about the Store, e.g. that the Watch history backfill is done.
 CREATE TABLE IF NOT EXISTS marks (
@@ -122,6 +128,21 @@ class Liked(BaseModel):
     duration_seconds: int | None
 
 
+EMBEDDED_TAGS = 10
+"""At most this many of a video's tags (its first ones) are embedded."""
+
+
+def embedding_text(title: str, channel: str, details: VideoDetails | None) -> str:
+    """The text a Taste signal is embedded from: title and channel, then, once its details
+    are fetched, its topics and first tags. Topics and tags place terse titles ("KING OF
+    MOAB") by subject; descriptions, measured too, made Themes worse (#24)."""
+    text = f"{title} — {channel}" if channel else title
+    if details is None:
+        return text
+    parts = [text, ", ".join(details.topics), ", ".join(details.tags[:EMBEDDED_TAGS])]
+    return ". ".join(p for p in parts if p)
+
+
 def default_path() -> Path:
     """Absolute path of the Store under the user's home folder."""
     return Path.home().resolve() / ".youtube_mcp" / "youtube_mcp.db"
@@ -156,6 +177,21 @@ class Store:
             self._db.execute("ALTER TABLE watch_history ADD COLUMN watched_percent INTEGER")
             # Stored entries have no progress yet: read the whole feed once more to fill it.
             self._db.execute("DELETE FROM marks WHERE name = ?", (_BACKFILLED,))
+        columns = {row[1] for row in self._db.execute("PRAGMA table_info(embeddings)")}
+        if "text" not in columns:  # a Store from before #24
+            # Details cached before topics were fetched: drop them, to fetch them again.
+            self._db.execute(
+                "DELETE FROM video_details WHERE json_type(details, '$.topics') IS NULL"
+            )
+            self._db.execute("ALTER TABLE embeddings ADD COLUMN text TEXT")
+            # Earlier vectors were all embedded from title and channel (`embedding_text`
+            # without details): record that, so only videos whose text changes are redone.
+            for table in ("watch_history", "liked_videos"):
+                self._db.execute(
+                    "UPDATE embeddings SET text = (SELECT CASE WHEN channel != '' "
+                    f"THEN title || ' — ' || channel ELSE title END FROM {table} t "
+                    "WHERE t.id = embeddings.video_id) WHERE text IS NULL"
+                )
 
     def cached_videos(self, ids: Iterable[str]) -> dict[str, VideoDetails]:
         """Cached details for those of `ids` that are in the cache."""
@@ -422,41 +458,79 @@ class Store:
             return self._revision
 
     def missing_embeddings(self, model: str) -> list[tuple[str, str]]:
-        """(video id, text to embed) of each stored Taste signal without a vector for
-        `model`: Watch history newest first, then Liked videos not in it. The text is the
-        title and channel.
+        """(video id, text to embed) of each stored Taste signal whose vector for `model`
+        is missing or was embedded from other text (`embedding_text`, e.g. before its
+        details were fetched): Watch history newest first, then Liked videos not in it.
 
         Includes Shorts, Music-play likes and Barely watched entries, though they never
         count toward Themes: semantic `search_history` (#22) needs every stored video."""
         with self._lock:
             rows = self._db.execute(
-                "SELECT id, title, channel FROM watch_history WHERE id NOT IN "
-                "(SELECT video_id FROM embeddings WHERE model = ?) ORDER BY seq DESC",
-                (model,),
+                "SELECT id, title, channel FROM watch_history ORDER BY seq DESC"
             ).fetchall()
             rows += self._db.execute(
-                "SELECT id, title, channel FROM liked_videos WHERE id NOT IN "
-                "(SELECT video_id FROM embeddings WHERE model = ?) "
-                "AND id NOT IN (SELECT id FROM watch_history) ORDER BY position",
-                (model,),
+                "SELECT id, title, channel FROM liked_videos "
+                "WHERE id NOT IN (SELECT id FROM watch_history) ORDER BY position"
             ).fetchall()
-        return [(id_, f"{title} — {channel}" if channel else title) for id_, title, channel in rows]
+            details = dict(
+                self._db.execute(
+                    "SELECT id, details FROM video_details WHERE id IN "
+                    "(SELECT id FROM watch_history UNION SELECT id FROM liked_videos)"
+                ).fetchall()
+            )
+            embedded = dict(
+                self._db.execute(
+                    "SELECT video_id, text FROM embeddings WHERE model = ?", (model,)
+                ).fetchall()
+            )
+        missing = []
+        for id_, title, channel in rows:
+            known = details.get(id_)
+            text = embedding_text(
+                title, channel, VideoDetails.model_validate_json(known) if known else None
+            )
+            if embedded.get(id_) != text:
+                missing.append((id_, text))
+        return missing
 
     def store_embeddings(
-        self, model: str, ids: Sequence[str], vectors: NDArray[np.float32]
+        self, model: str, ids: Sequence[str], texts: Sequence[str], vectors: NDArray[np.float32]
     ) -> None:
-        """Store one vector (row of `vectors`) per id for `model`."""
+        """Store one vector (row of `vectors`) per id for `model`, with the text it was
+        embedded from."""
         rows = [
-            (id_, model, np.asarray(v, dtype="<f4").tobytes())
-            for id_, v in zip(ids, vectors, strict=True)
+            (id_, model, text, np.asarray(v, dtype="<f4").tobytes())
+            for id_, text, v in zip(ids, texts, vectors, strict=True)
         ]
         with self._lock, self._db:
             self._db.executemany(
-                "INSERT OR REPLACE INTO embeddings (video_id, model, vector) VALUES (?, ?, ?)",
+                "INSERT OR REPLACE INTO embeddings (video_id, model, text, vector) "
+                "VALUES (?, ?, ?, ?)",
                 rows,
             )
             if rows:
                 self._revision += 1
+
+    def videos_without_details(self) -> list[str]:
+        """Ids of stored Taste signals with no cached details that the Data API has not
+        already reported unavailable: Watch history newest first, then Liked videos."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT id FROM (SELECT id, 0 AS src, -seq AS pos FROM watch_history "
+                "UNION ALL SELECT id, 1, position FROM liked_videos "
+                "WHERE id NOT IN (SELECT id FROM watch_history)) "
+                "WHERE id NOT IN (SELECT id FROM video_details) "
+                "AND id NOT IN (SELECT id FROM unavailable_videos) ORDER BY src, pos"
+            ).fetchall()
+        return [id_ for (id_,) in rows]
+
+    def mark_unavailable(self, ids: Iterable[str]) -> None:
+        """Remember that the Data API returned no details for `ids` (deleted or private
+        videos), so that `videos_without_details` stops listing them."""
+        with self._lock, self._db:
+            self._db.executemany(
+                "INSERT OR IGNORE INTO unavailable_videos (id) VALUES (?)", [(i,) for i in ids]
+            )
 
     def embeddings(self, model: str) -> dict[str, NDArray[np.float32]]:
         """Every stored vector for `model`, by video id."""

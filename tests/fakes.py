@@ -224,6 +224,7 @@ RICK = VideoDetails(
     tags=["rick astley", "80s"],
     description="The official video.",
     duration_seconds=213,
+    topics=["Music", "Pop music"],
 )
 
 

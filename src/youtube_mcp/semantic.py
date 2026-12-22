@@ -6,16 +6,17 @@ from collections.abc import Mapping
 import numpy as np
 from numpy.typing import NDArray
 
-MIN_SIMILARITY = 0.5
+MIN_SIMILARITY = 0.47
 """A Watch history entry matches a query by meaning when the cosine similarity of their
-vectors is at least this. Depends on the embedding model: retune when changing it. With
-paraphrase-multilingual-MiniLM-L12-v2 over a real 6,000-video history, "ultra running"
-matched 70 videos at 0.5 (64 with a running word in the title, the rest running too),
-111 at 0.45; below 0.5, queries on subjects never watched ("sourdough") start matching
-terse, unrelated titles. By meaning alone, titles that barely name their subject score
-below it ("MOAB240: UNTIL I BREAK | An Ultra Running Documentary" 0.43, a Barkley
-Marathons film 0.34): the first is still found by keyword, the second not at all
-(ADR 0003)."""
+vectors is at least this. Depends on the embedding model and the embedded text: retune
+when changing either. With paraphrase-multilingual-MiniLM-L12-v2 over a real 6,000-video
+history embedded with topics and tags (#24), "ultra running" matched 76 videos at 0.47
+(71 with a running word in the title), 42 at 0.5; "sourdough", never watched, matched 2
+terse, unrelated titles, 8 at 0.42. (Title and channel alone gave 70 at 0.5, with 4 for
+"sourdough": the longer text lowers a short query's similarity.) By meaning alone, titles
+that barely name their subject score below it ("MOAB240: UNTIL I BREAK | An Ultra Running
+Documentary" 0.49, a Barkley Marathons film 0.27): the first is still found
+by keyword, the second not at all (ADR 0003)."""
 
 
 class VectorIndex:

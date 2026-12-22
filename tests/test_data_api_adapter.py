@@ -43,13 +43,14 @@ async def test_parses_recorded_video_details(make_server: Callable[..., FastMCP]
         "tags": ["rick astley", "Never Gonna Give You Up", "rickroll"],
         "description": "The official video for \u201cNever Gonna Give You Up\u201d by Rick Astley.",
         "duration_seconds": 214,
+        "topics": ["Music", "Pop music", "Rock & roll"],
         "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
     }
     (request,) = seen
     assert request.url.path == "/youtube/v3/videos"
     assert request.url.params["id"] == "dQw4w9WgXcQ"
     assert request.url.params["key"] == "k3y"
-    assert request.url.params["part"] == "snippet,contentDetails"
+    assert request.url.params["part"] == "snippet,contentDetails,topicDetails"
 
 
 async def test_video_without_tags(make_server: Callable[..., FastMCP]):
@@ -59,6 +60,7 @@ async def test_video_without_tags(make_server: Callable[..., FastMCP]):
 
     assert result.structured_content is not None
     assert result.structured_content["tags"] == []
+    assert result.structured_content["topics"] == []
     assert result.structured_content["duration_seconds"] == 19
 
 
@@ -176,3 +178,23 @@ async def test_search_without_key_is_a_fixable_tool_error(make_server: Callable[
         with pytest.raises(ToolError, match="YOUTUBE_API_KEY is not set"):
             await c.call_tool("search_youtube", {"query": "rust"})
     assert seen == []
+
+
+@pytest.mark.parametrize(
+    "transport",
+    [
+        httpx.MockTransport(lambda request: httpx.Response(503, text="Backend Error")),
+        httpx.MockTransport(lambda request: (_ for _ in ()).throw(httpx.ConnectError("down"))),
+    ],
+    ids=["server error", "unreachable"],
+)
+async def test_other_failures_are_tool_errors_that_never_show_the_key(
+    make_server: Callable[..., FastMCP], transport: httpx.MockTransport, caplog
+):
+    api = HttpDataApi("SECRETKEY", transport=transport)
+
+    with pytest.raises(ToolError, match="YouTube Data API") as raised:
+        await get_video(make_server(api), "dQw4w9WgXcQ")
+
+    assert "SECRETKEY" not in str(raised.value)
+    assert "SECRETKEY" not in caplog.text

@@ -58,14 +58,7 @@ def taste_profile(
     """Rank channels and Themes from the Watch history (newest first) and Liked videos
     (most recently liked first). `vectors` holds each signal's vector, or is None while
     they are incomplete: Themes are then left empty."""
-    signals: list[Signal] = []
-    for rank, w in enumerate(watched):
-        recency = _decay(rank, WATCH_HALF_LIFE)
-        signals.append(Signal(w, recency, recency))
-    for rank, v in enumerate(liked):
-        recency = _decay(rank, LIKED_HALF_LIFE)
-        signals.append(Signal(v, LIKE_WEIGHT * recency, recency))
-    signals = [s for s in signals if _counts(s.video)]
+    signals = taste_signals(watched, liked)
 
     channels: dict[str, ChannelTaste] = {}
     channel_scores: dict[str, float] = {}
@@ -89,6 +82,19 @@ def taste_profile(
         themes=themes(signals, vectors) if vectors is not None else [],
         notice=None,
     )
+
+
+def taste_signals(watched: Sequence[Watched], liked: Sequence[Liked]) -> list[Signal]:
+    """The weighted Taste signals of a Watch history (newest first) and Liked videos (most
+    recently liked first); Shorts and Music plays are not signals."""
+    signals: list[Signal] = []
+    for rank, w in enumerate(watched):
+        recency = _decay(rank, WATCH_HALF_LIFE)
+        signals.append(Signal(w, recency, recency))
+    for rank, v in enumerate(liked):
+        recency = _decay(rank, LIKED_HALF_LIFE)
+        signals.append(Signal(v, LIKE_WEIGHT * recency, recency))
+    return [s for s in signals if _counts(s.video)]
 
 
 def _decay(rank: int, half_life: int) -> float:

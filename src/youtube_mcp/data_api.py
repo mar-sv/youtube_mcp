@@ -1,7 +1,9 @@
 """YouTube Data API adapter: public search and video details."""
 
+import logging
 import re
 from typing import Any, Protocol
+from urllib.parse import unquote
 
 import httpx
 from pydantic import BaseModel, Field, computed_field
@@ -16,6 +18,11 @@ class VideoDetails(BaseModel):
     tags: list[str]
     description: str
     duration_seconds: int | None = Field(description="None when unknown, e.g. live streams.")
+    topics: list[str] = Field(
+        default=[],
+        description="YouTube's topic categories for the video (Wikipedia article names, "
+        "e.g. 'Physical fitness'); often coarse.",
+    )
 
     @computed_field
     @property
@@ -64,6 +71,9 @@ class DataApi(Protocol):
         ...
 
 
+# httpx logs every request URL at INFO, and Data API URLs carry the key.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+
 API_URL = "https://www.googleapis.com/youtube/v3"
 BATCH_SIZE = 50  # videos.list accepts at most 50 IDs; each call costs 1 quota unit
 SEARCH_MAX_RESULTS = 50  # search.list returns at most 50 per page; each call costs 100 units
@@ -107,7 +117,9 @@ class HttpDataApi:
         videos: list[VideoDetails] = []
         for start in range(0, len(ids), BATCH_SIZE):
             batch = ids[start : start + BATCH_SIZE]
-            body = self._get("/videos", part="snippet,contentDetails", id=",".join(batch))
+            body = self._get(
+                "/videos", part="snippet,contentDetails,topicDetails", id=",".join(batch)
+            )
             videos.extend(_video(item) for item in body.get("items", []))
         return videos
 
@@ -128,7 +140,13 @@ class HttpDataApi:
     def _get(self, path: str, **params: str) -> dict[str, Any]:
         if not self._key:
             raise ApiKeyMissing()
-        response = self._http.get(path, params={**params, "key": self._key})
+        try:
+            response = self._http.get(path, params={**params, "key": self._key})
+        except httpx.HTTPError as e:
+            # Its message may name the request URL, which carries the key.
+            raise DataApiError(
+                f"The YouTube Data API could not be reached ({type(e).__name__})."
+            ) from None
         if response.is_success:
             return response.json()
         reasons = _error_reasons(response)
@@ -136,8 +154,7 @@ class HttpDataApi:
             raise QuotaExceeded()
         if reasons & _KEY_REASONS:
             raise ApiKeyInvalid()
-        response.raise_for_status()
-        raise AssertionError("unreachable")
+        raise DataApiError(f"The YouTube Data API request failed (HTTP {response.status_code}).")
 
 
 def _error_reasons(response: httpx.Response) -> set[str]:
@@ -158,4 +175,8 @@ def _video(item: dict[str, Any]) -> VideoDetails:
         tags=snippet.get("tags", []),
         description=snippet.get("description", ""),
         duration_seconds=parse_duration(item.get("contentDetails", {}).get("duration", "")),
+        topics=[
+            unquote(url.rsplit("/", 1)[-1]).replace("_", " ")
+            for url in item.get("topicDetails", {}).get("topicCategories", [])
+        ],
     )
