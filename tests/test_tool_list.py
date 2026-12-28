@@ -6,6 +6,7 @@ async def test_get_video_is_listed_read_only_with_described_parameter(client: Cl
     tool = tools["get_video"]
 
     assert tool.description
+    assert "topics" in tool.description
     assert tool.annotations is not None
     assert tool.annotations.read_only_hint is True
     assert tool.annotations.destructive_hint is False
@@ -23,6 +24,8 @@ async def test_get_video_is_listed_read_only_with_described_parameter(client: Cl
         "description",
         "duration_seconds",
         "topics",
+        "published_at",
+        "view_count",
         "url",
     }
 

@@ -83,6 +83,35 @@ CREATE TABLE IF NOT EXISTS unavailable_videos (
 CREATE TABLE IF NOT EXISTS marks (
     name TEXT PRIMARY KEY
 );
+-- Every Suggestion suggest_videos returned, shown to the user or not (ADR 0005).
+-- request: the Request it answered, NULL without one. place: 0 is the top of the list.
+-- offered_at: when it was returned, ISO date and time.
+CREATE TABLE IF NOT EXISTS suggestion_log (
+    seq INTEGER PRIMARY KEY,
+    video_id TEXT NOT NULL,
+    request TEXT,
+    place INTEGER NOT NULL,
+    offered_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS suggestion_log_video ON suggestion_log (video_id);
+-- Feedback the user gave in chat, oldest first; undone rows are kept (ADR 0005).
+-- kind: video, channel or subject. target: video id, channel name as stored, or subject
+-- text. positive: 1 or 0. label: what reasons call it (video title, channel, subject).
+-- text: what was embedded for it, NULL when nothing is (channels, videos without details).
+-- vector, model: its vector (little-endian float32) and embedding model, NULL until
+-- embedded. given_at, undone_at: ISO date and time; undone_at NULL while in effect.
+CREATE TABLE IF NOT EXISTS feedback (
+    seq INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL,
+    target TEXT NOT NULL,
+    positive INTEGER NOT NULL,
+    label TEXT NOT NULL,
+    text TEXT,
+    vector BLOB,
+    model TEXT,
+    given_at TEXT NOT NULL,
+    undone_at TEXT
+);
 """
 
 _BACKFILLED = "watch_history_backfilled"
@@ -101,6 +130,38 @@ class StoredWatch(NamedTuple):
     seq: int
     """Recency rank: higher is newer."""
     watched_on: date | None
+
+
+class LoggedSuggestion(NamedTuple):
+    """One Suggestion as returned by one suggest_videos call."""
+
+    video_id: str
+    request: str | None
+    """The Request it answered; None without one."""
+    place: int
+    """0 is the top of the list."""
+    offered_at: datetime
+
+
+class StoredFeedback(NamedTuple):
+    """One Feedback as given; `undone_at` is None while it is in effect."""
+
+    seq: int
+    kind: str
+    """"video", "channel" or "subject"."""
+    target: str
+    """Video id, channel name as the Store has it, or subject text."""
+    positive: bool
+    label: str
+    """What reasons call it: the video's title, the channel or the subject."""
+    text: str | None
+    """What its vector is embedded from; None when it has none (channels, videos whose
+    details couldn't be fetched)."""
+    vector: NDArray[np.float32] | None
+    model: str | None
+    """The embedding model of `vector`."""
+    given_at: datetime
+    undone_at: datetime | None
 
 
 class Watched(BaseModel):
@@ -128,6 +189,15 @@ class Liked(BaseModel):
     duration_seconds: int | None
 
 
+def barely_watched(video: Watched | Liked) -> bool:
+    """Whether `video` is a Barely watched Watch history entry; a Liked video never is."""
+    return (
+        isinstance(video, Watched)
+        and video.watched_percent is not None
+        and video.watched_percent <= BARELY_WATCHED_PERCENT
+    )
+
+
 EMBEDDED_TAGS = 10
 """At most this many of a video's tags (its first ones) are embedded."""
 
@@ -139,7 +209,13 @@ def embedding_text(title: str, channel: str, details: VideoDetails | None) -> st
     text = f"{title} — {channel}" if channel else title
     if details is None:
         return text
-    parts = [text, ", ".join(details.topics), ", ".join(details.tags[:EMBEDDED_TAGS])]
+    return ". ".join(p for p in (text, embedded_details(details)) if p)
+
+
+def embedded_details(details: VideoDetails) -> str:
+    """The part of `embedding_text` that comes from a video's details: its topics and first
+    tags. Details fetched again with the same part change no vector."""
+    parts = [", ".join(details.topics), ", ".join(details.tags[:EMBEDDED_TAGS])]
     return ". ".join(p for p in parts if p)
 
 
@@ -157,6 +233,10 @@ class Store:
         with self._lock, self._db:
             self._db.executescript(_SCHEMA)
             self._migrate()
+
+    def close(self) -> None:
+        with self._lock:
+            self._db.close()
 
     def _migrate(self) -> None:
         """Bring a Store created by an earlier version up to the current schema."""
@@ -179,19 +259,9 @@ class Store:
             self._db.execute("DELETE FROM marks WHERE name = ?", (_BACKFILLED,))
         columns = {row[1] for row in self._db.execute("PRAGMA table_info(embeddings)")}
         if "text" not in columns:  # a Store from before #24
-            # Details cached before topics were fetched: drop them, to fetch them again.
-            self._db.execute(
-                "DELETE FROM video_details WHERE json_type(details, '$.topics') IS NULL"
-            )
+            # Earlier vectors' text is unknown (a video may have been retitled since): left
+            # NULL, every one is embedded again once.
             self._db.execute("ALTER TABLE embeddings ADD COLUMN text TEXT")
-            # Earlier vectors were all embedded from title and channel (`embedding_text`
-            # without details): record that, so only videos whose text changes are redone.
-            for table in ("watch_history", "liked_videos"):
-                self._db.execute(
-                    "UPDATE embeddings SET text = (SELECT CASE WHEN channel != '' "
-                    f"THEN title || ' — ' || channel ELSE title END FROM {table} t "
-                    "WHERE t.id = embeddings.video_id) WHERE text IS NULL"
-                )
 
     def cached_videos(self, ids: Iterable[str]) -> dict[str, VideoDetails]:
         """Cached details for those of `ids` that are in the cache."""
@@ -206,12 +276,151 @@ class Store:
         videos = (VideoDetails.model_validate_json(details) for (details,) in rows)
         return {v.id: v for v in videos}
 
+    def undated_videos(self, ids: Iterable[str]) -> set[str]:
+        """Those of `ids` whose details were cached before publish dates were fetched
+        (before #29; kept until replaced). A null publish date, as fetched, is not one."""
+        return self._cached_without(ids, "published_at")
+
+    def uncounted_videos(self, ids: Iterable[str]) -> set[str]:
+        """Those of `ids` whose details were cached before view counts were fetched (before
+        #41; kept until replaced). A null view count, as fetched (hidden), is not one."""
+        return self._cached_without(ids, "view_count")
+
+    def _cached_without(self, ids: Iterable[str], key: str) -> set[str]:
+        ids = list(ids)
+        if not ids:
+            return set()
+        marks = ",".join("?" * len(ids))
+        with self._lock:
+            rows = self._db.execute(
+                f"SELECT id FROM video_details WHERE id IN ({marks}) "
+                "AND json_type(details, ?) IS NULL",
+                [*ids, f"$.{key}"],
+            ).fetchall()
+        return {i for (i,) in rows}
+
     def cache_videos(self, videos: Iterable[VideoDetails], fetched_at: datetime) -> None:
         with self._lock, self._db:
             self._db.executemany(
                 "INSERT OR REPLACE INTO video_details (id, details, fetched_at) VALUES (?, ?, ?)",
                 [(v.id, v.model_dump_json(), fetched_at.isoformat()) for v in videos],
             )
+
+    def log_suggestions(
+        self, video_ids: Sequence[str], request: str | None, offered_at: datetime
+    ) -> None:
+        """Log the Suggestions one call returned, top first, for `request` (None without
+        one)."""
+        with self._lock, self._db:
+            self._db.executemany(
+                "INSERT INTO suggestion_log (video_id, request, place, offered_at) "
+                "VALUES (?, ?, ?, ?)",
+                [(v, request, n, offered_at.isoformat()) for n, v in enumerate(video_ids)],
+            )
+
+    def logged_suggestions(self, video_ids: Iterable[str]) -> list[LoggedSuggestion]:
+        """Every logged Suggestion of `video_ids`, oldest first."""
+        ids = list(video_ids)
+        if not ids:
+            return []
+        marks = ",".join("?" * len(ids))
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT video_id, request, place, offered_at FROM suggestion_log "
+                f"WHERE video_id IN ({marks}) ORDER BY seq",
+                ids,
+            ).fetchall()
+        return [LoggedSuggestion(v, r, p, datetime.fromisoformat(at)) for v, r, p, at in rows]
+
+    def add_feedback(
+        self,
+        kind: str,
+        target: str,
+        positive: bool,
+        label: str,
+        text: str | None,
+        vector: NDArray[np.float32] | None,
+        model: str | None,
+        given_at: datetime,
+    ) -> StoredFeedback:
+        """Save one Feedback; it is in effect until undone, above any earlier one on the
+        same target."""
+        blob = None if vector is None else np.asarray(vector, dtype="<f4").tobytes()
+        with self._lock, self._db:
+            seq = self._db.execute(
+                "INSERT INTO feedback "
+                "(kind, target, positive, label, text, vector, model, given_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (kind, target, positive, label, text, blob, model, given_at.isoformat()),
+            ).lastrowid
+        assert seq is not None
+        return StoredFeedback(
+            seq, kind, target, positive, label, text, vector, model, given_at, None
+        )
+
+    def feedback(self) -> list[StoredFeedback]:
+        """All Feedback ever given, undone included, oldest first."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT seq, kind, target, positive, label, text, vector, model, given_at, "
+                "undone_at FROM feedback ORDER BY seq"
+            ).fetchall()
+        return [
+            StoredFeedback(
+                seq,
+                kind,
+                target,
+                bool(positive),
+                label,
+                text,
+                None if blob is None else np.frombuffer(blob, dtype="<f4"),
+                model,
+                datetime.fromisoformat(given_at),
+                None if undone_at is None else datetime.fromisoformat(undone_at),
+            )
+            for seq, kind, target, positive, label, text, blob, model, given_at, undone_at in rows
+        ]
+
+    def feedback_in_effect(self, at: datetime | None = None) -> list[StoredFeedback]:
+        """The Feedback in effect now, or at `at` (given by then and not undone by then),
+        oldest first: per kind and target, the latest. Video ids match exactly; channels
+        and subjects with case ignored."""
+        latest: dict[tuple[str, str], StoredFeedback] = {}
+        for f in self.feedback():
+            if at is None:
+                if f.undone_at is not None:
+                    continue
+            elif f.given_at > at or (f.undone_at is not None and f.undone_at <= at):
+                continue
+            latest.pop((key := (f.kind, feedback_key(f.kind, f.target))), None)
+            latest[key] = f
+        return list(latest.values())
+
+    def undo_feedback(self, seq: int, at: datetime) -> None:
+        """Mark one Feedback undone at `at`; an earlier one on its target takes effect again."""
+        with self._lock, self._db:
+            self._db.execute(
+                "UPDATE feedback SET undone_at = ? WHERE seq = ? AND undone_at IS NULL",
+                (at.isoformat(), seq),
+            )
+
+    def set_feedback_vector(self, seq: int, vector: NDArray[np.float32], model: str) -> None:
+        with self._lock, self._db:
+            self._db.execute(
+                "UPDATE feedback SET vector = ?, model = ? WHERE seq = ?",
+                (np.asarray(vector, dtype="<f4").tobytes(), model, seq),
+            )
+
+    def channel_name(self, name: str) -> str | None:
+        """The Store's spelling of channel `name` (case and outer spaces ignored), from the
+        Watch history, Liked videos or cached video details; None if no video has it."""
+        wanted = name.strip().casefold()
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT channel FROM watch_history UNION SELECT channel FROM liked_videos "
+                "UNION SELECT json_extract(details, '$.channel') FROM video_details"
+            ).fetchall()
+        return next((c for (c,) in rows if c and c.casefold() == wanted), None)
 
     def stored_watch(self, video_id: str) -> StoredWatch | None:
         """Recency rank and Watch day of a stored Watch history entry, or None."""
@@ -331,6 +540,20 @@ class Store:
         with self._lock:
             rows = self._db.execute(
                 f"SELECT id FROM watch_history WHERE id IN ({marks})", ids
+            ).fetchall()
+        return {i for (i,) in rows}
+
+    def taste_signal_ids(self, ids: Iterable[str]) -> set[str]:
+        """Those of `ids` that are stored Taste signals (in the Watch history or Liked)."""
+        ids = list(ids)
+        if not ids:
+            return set()
+        marks = ",".join("?" * len(ids))
+        with self._lock:
+            rows = self._db.execute(
+                f"SELECT id FROM watch_history WHERE id IN ({marks}) "
+                f"UNION SELECT id FROM liked_videos WHERE id IN ({marks})",
+                ids + ids,
             ).fetchall()
         return {i for (i,) in rows}
 
@@ -512,15 +735,23 @@ class Store:
                 self._revision += 1
 
     def videos_without_details(self) -> list[str]:
-        """Ids of stored Taste signals with no cached details that the Data API has not
-        already reported unavailable: Watch history newest first, then Liked videos."""
+        """Ids of stored Taste signals with no cached details, or details cached before
+        topics were fetched (before #24; kept until replaced), that the Data API has not
+        already reported unavailable: Watch history newest first, then Liked videos.
+
+        Liked Shorts not in the Watch history are left out: neither Themes nor
+        `search_history` use them, so their details would spend quota for nothing. Same
+        rule as `shorts.is_short`, in SQL."""
         with self._lock:
             rows = self._db.execute(
                 "SELECT id FROM (SELECT id, 0 AS src, -seq AS pos FROM watch_history "
                 "UNION ALL SELECT id, 1, position FROM liked_videos "
-                "WHERE id NOT IN (SELECT id FROM watch_history)) "
-                "WHERE id NOT IN (SELECT id FROM video_details) "
-                "AND id NOT IN (SELECT id FROM unavailable_videos) ORDER BY src, pos"
+                "WHERE id NOT IN (SELECT id FROM watch_history) AND instr(url, ?) = 0 "
+                "AND NOT coalesce(duration_seconds > 0 AND duration_seconds <= ?, 0)) "
+                "WHERE id NOT IN (SELECT id FROM video_details "
+                "WHERE json_type(details, '$.topics') IS NOT NULL) "
+                "AND id NOT IN (SELECT id FROM unavailable_videos) ORDER BY src, pos",
+                (SHORTS_PATH, SHORT_MAX_SECONDS),
             ).fetchall()
         return [id_ for (id_,) in rows]
 
@@ -557,6 +788,12 @@ class Store:
             ).fetchall()
         keys = ("id", "title", "channel", "url", "duration_seconds")
         return [Liked.model_validate(dict(zip(keys, row, strict=True))) for row in rows]
+
+
+def feedback_key(kind: str, target: str) -> str:
+    """What Feedback targets are compared by: a video id exactly (ids are case-sensitive),
+    a channel or subject with case ignored."""
+    return target if kind == "video" else target.casefold()
 
 
 def _columns(prefix: str = "") -> str:

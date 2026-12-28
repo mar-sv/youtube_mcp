@@ -3,7 +3,7 @@
 import logging
 import re
 from collections.abc import Callable, Generator, Iterator
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, timezone, tzinfo
 from typing import TYPE_CHECKING, Any, Protocol
 
 from pydantic import BaseModel
@@ -163,7 +163,7 @@ class FirefoxSession:
             seen_tokens: set[str] = set()
             while True:
                 # Per page: a long read can cross midnight, which moves "Today".
-                zone, offset_minutes, today = _request_zone(self._now())
+                zone, offset_minutes, today = request_zone(self._now())
                 context = youtube._extract_context()
                 # yt-dlp forces UTC; ask for local days instead, with English day headers.
                 context["client"].update(
@@ -339,7 +339,7 @@ def _is_shorts_command(command: Any) -> bool:
     )
 
 
-def _request_zone(now: datetime) -> tuple[str, int, date]:
+def request_zone(now: datetime) -> tuple[str, int, date]:
     """The timezone to request the Watch history in, its UTC offset in minutes, and today
     there. YouTube files the history by the IANA `timeZone` (it ignores utcOffsetMinutes),
     and Python can't name the local zone portably, so a whole-hour local offset is sent as
@@ -349,6 +349,14 @@ def _request_zone(now: datetime) -> tuple[str, int, date]:
     if rest or not -12 <= hours <= 14:
         return "UTC", 0, now.astimezone(UTC).date()
     return ("UTC" if hours == 0 else f"Etc/GMT{-hours:+d}"), hours * 60, now.date()
+
+
+def day_zone(now: datetime) -> tzinfo:
+    """The zone the server files Watch days in at `now` (any timezone): the local zone with
+    a whole-hour UTC offset, else UTC (`request_zone`). Offers of Suggestions are counted
+    by day in it too."""
+    _, minutes, _ = request_zone(now.astimezone())
+    return timezone(timedelta(minutes=minutes))
 
 
 class _HistoryPage(BaseModel):

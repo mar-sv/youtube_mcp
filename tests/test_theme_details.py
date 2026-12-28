@@ -3,6 +3,7 @@ background and embedded with title and channel; groups about one subject are mer
 
 import logging
 import sqlite3
+from collections.abc import Callable
 from pathlib import Path
 
 import httpx
@@ -130,22 +131,22 @@ async def test_groups_about_one_subject_are_merged_into_one_theme(
     assert sorted(t["videos"] for t in found["themes"]) == [5, 5, 10]
 
 
-async def test_vectors_stored_before_texts_were_recorded_are_not_redone(
+async def test_vectors_stored_before_texts_were_recorded_are_redone_as_their_title_may_have_changed(
     tmp_path: Path, make_server: MakeServer, session: FakeSession, embedder: FakeEmbedder
 ):
-    session.watch(*(entry(f"run{n:08d}", f"Trail running {n}", f"Runner {n}") for n in range(5)))
-    session.watch(entry("nochannel01", "Lonely video", ""))
-    session.like(entry("liked000001", "Loved bagels", "Baker"))  # liked, never watched
+    session.watch(entry("retitled001", "Old title", "Runner"))
     async with Client(make_server(FakeDataApi(error=ApiKeyMissing()))) as c:
         await c.call_tool("refresh", {})
-    embedded = len(embedder.embedded)
     db = sqlite3.connect(tmp_path / "youtube_mcp.db")
-    with db:  # as stored by the version before #24
+    with db:  # as stored by the version before #24, after the video was retitled
         db.execute("ALTER TABLE embeddings DROP COLUMN text")
+        db.execute("UPDATE watch_history SET title = 'New title'")
     db.close()
 
-    assert Store(tmp_path / "youtube_mcp.db").missing_embeddings(embedder.model) == []
-    assert embedded == 7
+    assert Store(tmp_path / "youtube_mcp.db").missing_embeddings(embedder.model) == [
+        ("retitled001", "New title — Runner")
+    ]
+    assert Store(tmp_path / "youtube_mcp.db").embeddings(embedder.model).keys() == {"retitled001"}
 
 
 async def test_details_cached_before_topics_existed_are_fetched_again(
@@ -169,6 +170,52 @@ async def test_details_cached_before_topics_existed_are_fetched_again(
 
     assert api.calls == [["terse000000"]]
     assert embedder.embedded == ["King of the desert 0 — Film 0. Running"]
+
+
+async def test_details_cached_before_vectors_existed_are_fetched_again_and_kept_meanwhile(
+    tmp_path: Path, make_server: MakeServer, session: FakeSession, embedder: FakeEmbedder
+):
+    path = tmp_path / "youtube_mcp.db"
+    session.watch(terse(0))
+    old = video("terse000000").model_dump_json(exclude={"topics"})
+    db = sqlite3.connect(path)
+    Store(path)  # create the schema, then make it a Store from before the embeddings table
+    with db:
+        db.execute("DROP TABLE embeddings")
+        db.execute(
+            "INSERT INTO video_details (id, details, fetched_at) VALUES (?, ?, '2025-01-01')",
+            ("terse000000", old),
+        )
+    db.close()
+    async with Client(make_server(FakeDataApi(error=QuotaExceeded()))) as c:
+        await c.call_tool("refresh", {})
+        kept = await c.call_tool("get_video", {"id_or_url": "terse000000"})
+    api = FakeDataApi([details("terse000000", ["Running"], [])])
+    async with Client(make_server(api)) as c:
+        await profile(c)
+
+    assert kept.structured_content is not None
+    assert kept.structured_content["title"] == "Video terse000000"
+    assert api.calls == [["terse000000"]]
+    assert embedder.embedded[-1] == "King of the desert 0 — Film 0. Running"
+
+
+async def test_details_of_liked_shorts_never_watched_are_not_fetched(
+    make_server: MakeServer, session: FakeSession
+):
+    session.watch(entry("watched0001", "Trail running", "Runner"))
+    session.watch(entry("watchshort1", "Quick tip", "Runner", short=True))
+    session.like(entry("likedshort1", "Funny clip", "Clips", short=True))
+    session.like(entry("liked000001", "Loved bagels", "Baker"))
+    api = FakeDataApi()
+    async with Client(make_server(api)) as c:
+        await c.call_tool("refresh", {})
+
+    assert sorted(i for batch in api.calls for i in batch) == [
+        "liked000001",
+        "watched0001",
+        "watchshort1",
+    ]
 
 
 class QuotaAfter(FakeDataApi):
@@ -216,3 +263,42 @@ async def test_a_failing_data_api_never_puts_the_key_in_the_log(
     assert [t["videos"] for t in found["themes"]] == [5]
     assert "HTTP 503" in caplog.text
     assert "SECRETKEY" not in caplog.text
+
+
+class CountingRunner:
+    """Runner that runs each job straight away and counts them."""
+
+    def __init__(self) -> None:
+        self.jobs = 0
+
+    def __call__(self, job: Callable[[], None]) -> None:
+        self.jobs += 1
+        job()
+
+
+async def test_details_a_tool_fetches_for_a_taste_signal_are_embedded_without_a_refresh(
+    make_server: MakeServer, session: FakeSession, embedder: FakeEmbedder
+):
+    session.watch(terse(0))
+    api = FakeDataApi([details("terse000000", ["Running"], [])], error=QuotaExceeded())
+    async with Client(make_server(api)) as c:
+        await c.call_tool("refresh", {})  # the background fetch fails: title only
+        api.error = None
+        await c.call_tool("get_video", {"id_or_url": "terse000000"})
+
+    assert embedder.embedded[-1] == "King of the desert 0 — Film 0. Running"
+
+
+async def test_tools_start_no_background_job_when_no_taste_signal_got_new_details(
+    make_server: MakeServer, session: FakeSession
+):
+    session.watch(terse(0))
+    api = FakeDataApi([details("terse000000", ["Running"], []), video("other000001")])
+    runner = CountingRunner()
+    async with Client(make_server(api, runner=runner)) as c:
+        await c.call_tool("refresh", {})
+        jobs = runner.jobs
+        await c.call_tool("get_video", {"id_or_url": "terse000000"})  # cached
+        await c.call_tool("get_video", {"id_or_url": "other000001"})  # not a Taste signal
+
+    assert runner.jobs == jobs

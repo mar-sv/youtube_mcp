@@ -148,3 +148,22 @@ async def test_expired_session_still_profiles_stored_data_with_notice(
 
     assert [ch["channel"] for ch in found["channels"]] == ["Stored Channel"]
     assert "open Firefox and visit YouTube" in found["notice"]
+
+
+async def test_barely_watched_entries_do_not_count_but_liked_videos_still_do(
+    make_server: MakeServer, session: FakeSession
+):
+    session.watch(
+        entry("aaaaaaaaaa1", "Opened once", "Barely Watched", watched_percent=10),
+        entry("aaaaaaaaaa2", "Opened twice", "Barely Watched", watched_percent=5),
+        entry("bbbbbbbbbb1", "Watched through", "Watched Through", watched_percent=90),
+        entry("ccccccccccc", "Opened, then liked", "Liked Anyway", watched_percent=10),
+    )
+    session.like(entry("ccccccccccc", "Opened, then liked", "Liked Anyway"))
+    async with Client(make_server()) as c:
+        found = await profile(c)
+
+    assert [(ch["channel"], ch["watched"], ch["liked"]) for ch in found["channels"]] == [
+        ("Liked Anyway", 0, 1),
+        ("Watched Through", 1, 0),
+    ]

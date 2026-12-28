@@ -16,7 +16,7 @@ from numpy.typing import NDArray
 from pydantic import BaseModel, Field
 from sklearn.cluster import HDBSCAN
 
-from youtube_mcp.store import BARELY_WATCHED_PERCENT, Liked, Watched
+from youtube_mcp.store import Liked, Watched, barely_watched
 
 TOP_THEMES = 12
 MIN_THEME_VIDEOS = 5
@@ -66,6 +66,13 @@ _FILLER = frozenset(
 """Common English words and YouTube title filler, never keywords."""
 
 
+class ThemeSample(BaseModel):
+    """A video in a Theme: its ID (e.g. for `get_up_next`) and title."""
+
+    id: str
+    title: str
+
+
 class Theme(BaseModel):
     videos: int = Field(description="Watched or Liked videos in this Theme.")
     channels: int = Field(description="Distinct channels those videos come from.")
@@ -76,7 +83,9 @@ class Theme(BaseModel):
     keywords: list[str] = Field(
         description="Up to 5 title words more common in this Theme than overall, lowercased."
     )
-    samples: list[str] = Field(description="Up to 5 titles from this Theme, most recent first.")
+    samples: list[ThemeSample] = Field(
+        description="Up to 5 videos from this Theme, most recent first."
+    )
 
 
 @dataclass(frozen=True)
@@ -91,11 +100,18 @@ class Signal:
 def themes(signals: Sequence[Signal], vectors: Mapping[str, NDArray[np.float32]]) -> list[Theme]:
     """The top Themes among `signals`, best first. Barely watched entries and signals
     without a vector don't count; videos that fit no group are left out."""
+    return [theme for theme, _ in themes_with_members(signals, vectors)]
+
+
+def themes_with_members(
+    signals: Sequence[Signal], vectors: Mapping[str, NDArray[np.float32]]
+) -> list[tuple[Theme, list[str]]]:
+    """`themes`, each with the ids of all its videos (e.g. to place other videos in it)."""
     by_id = _counted(signals, vectors)
     ranked = _ranked_groups(by_id, vectors)[:TOP_THEMES]
     words = {i: _keywords_of(sigs[0].video) for i, sigs in by_id.items()}
     overall = Counter(w for ws in words.values() for w in ws)
-    return [_theme([by_id[i] for i in g], words, overall, len(by_id)) for g in ranked]
+    return [(_theme([by_id[i] for i in g], words, overall, len(by_id)), g) for g in ranked]
 
 
 def theme_members(
@@ -112,7 +128,7 @@ def _counted(
     """The signals that count toward Themes, by video id."""
     by_id: dict[str, list[Signal]] = {}
     for s in signals:
-        if s.video.id in vectors and not _barely_watched(s.video):
+        if s.video.id in vectors and not barely_watched(s.video):
             by_id.setdefault(s.video.id, []).append(s)
     return by_id
 
@@ -237,7 +253,10 @@ def _theme(
         channels=len({v.channel for v in videos}),
         last_seen=max(days, default=None),
         keywords=keywords[:KEYWORDS],
-        samples=[sigs[0].video.title for sigs in by_recency[:SAMPLES]],
+        samples=[
+            ThemeSample(id=sigs[0].video.id, title=sigs[0].video.title)
+            for sigs in by_recency[:SAMPLES]
+        ],
     )
 
 
@@ -247,11 +266,3 @@ def _keywords_of(video: Watched | Liked) -> set[str]:
 
 def _words(text: str) -> set[str]:
     return {w.casefold() for w in _WORD.findall(text)}
-
-
-def _barely_watched(video: Watched | Liked) -> bool:
-    return (
-        isinstance(video, Watched)
-        and video.watched_percent is not None
-        and video.watched_percent <= BARELY_WATCHED_PERCENT
-    )

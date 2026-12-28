@@ -27,9 +27,14 @@ class FakeDataApi:
         """Search results: query -> video IDs, best first."""
         self.calls: list[list[str]] = []
         self.searches: list[tuple[str, int]] = []
+        self.published_after: list[datetime | None] = []
+        """Each search's `published_after`, in the order of `searches`."""
 
-    def search(self, query: str, max_results: int) -> list[str]:
+    def search(
+        self, query: str, max_results: int, published_after: datetime | None = None
+    ) -> list[str]:
         self.searches.append((query, max_results))
+        self.published_after.append(published_after)
         if self.error:
             raise self.error
         return self.results.get(query, [])[:max_results]

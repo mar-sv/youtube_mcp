@@ -54,7 +54,9 @@ async def test_a_subject_watched_across_many_single_video_channels_is_one_theme(
     assert running["videos"] == 7
     assert running["channels"] == 7
     assert running["last_seen"] == "2025-12-31"
-    assert running["samples"] == RUNNING_TITLES[:5]
+    assert running["samples"] == [
+        {"id": f"run{n:08d}", "title": title} for n, title in enumerate(RUNNING_TITLES[:5])
+    ]
     assert "ultra" in running["keywords"]
     baking = next(t for t in found["themes"] if t["channels"] == 1)
     assert (baking["videos"], baking["last_seen"]) == (5, None)
@@ -124,7 +126,7 @@ async def test_videos_that_fit_no_group_are_left_out(make_server: MakeServer, se
         found = await profile(c)
 
     assert [t["videos"] for t in found["themes"]] == [5]
-    assert not any("Cat compilation" in t["samples"] for t in found["themes"])
+    assert not any(s["id"] == "odd00000001" for t in found["themes"] for s in t["samples"])
 
 
 @pytest.mark.parametrize("n", [5, 8, 12, 30])
