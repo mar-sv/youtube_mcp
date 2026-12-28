@@ -432,12 +432,15 @@ def rank(
         )
         has_targets = request is not None and bool(request.targets)
         themes = [None] * len(candidates) if has_targets else scored.themes
-    if fit is not None:
-        order = _spread(order, fit.by_target, settings.searches_in_top)
+    reserved = [] if fit is None else _reserved(candidates, order, fit.by_target, settings)
     new = [c.video.channel not in taste.known_channels for c in candidates]
     # The slots for never-watched channels go only to Candidates that fit the Request.
     slotted = [n and f for n, f in zip(new, fits, strict=True)]
-    picked = _pick(candidates, order, themes, slotted, settings)
+    picked = _spread(
+        _pick(candidates, order, themes, slotted, settings, reserved),
+        reserved,
+        settings.searches_in_top,
+    )
     return [
         Ranked(
             candidates[i],
@@ -525,19 +528,46 @@ def _place_share(candidate: Candidate, source: str, settings: SuggestSettings) -
     return 0.0 if place is None else max(0.0, 1 - place / settings.search_fit_places)
 
 
-def _spread(order: list[int], by_target: list[list[bool]], top: int) -> list[int]:
-    """`order` with the first Candidate fitting each target moved up among the first
-    `top`, if it isn't there: each search with fitting Candidates is represented."""
+def _reserved(
+    candidates: Sequence[Candidate],
+    order: list[int],
+    by_target: list[list[bool]],
+    settings: SuggestSettings,
+) -> list[int]:
+    """With several targets (searches), one Candidate kept for each that some Candidate
+    fits, so that each is represented: in target order, a target no kept Candidate fits
+    yet keeps its first fitting Candidate (in `order`) whose channel has room among those
+    kept; if none has, its first fitting Candidate, past the channel limit."""
     targets = len(by_target[0]) if by_target else 0
-    firsts: list[int] = []
+    if targets < 2:
+        return []
+    kept: list[int] = []
+    channels: Counter[str] = Counter()
     for t in range(targets):
-        first = next((i for i in order if by_target[i][t]), None)
-        if first is not None and first not in firsts:
-            firsts.append(first)
-    place = {i: n for n, i in enumerate(order)}
-    others = [i for i in order if i not in firsts][: max(0, top - len(firsts))]
-    head = sorted([*others, *firsts], key=place.__getitem__)
-    return head + [i for i in order if i not in head]
+        if any(by_target[i][t] for i in kept):
+            continue
+        fitting = [i for i in order if by_target[i][t]]
+        if not fitting:
+            continue
+        room = [i for i in fitting if channels[candidates[i].video.channel] < settings.per_channel]
+        chosen = (room or fitting)[0]
+        kept.append(chosen)
+        channels[candidates[chosen].video.channel] += 1
+    return kept[: settings.count]
+
+
+def _spread(
+    picked: list[tuple[int, str | None]], reserved: list[int], top: int
+) -> list[tuple[int, str | None]]:
+    """`picked` with the `reserved` Candidates moved up among the first `top`, if they
+    aren't there; the others keep their order."""
+    if not reserved:
+        return picked
+    place = {i: n for n, (i, _) in enumerate(picked)}
+    firsts = [p for p in picked if p[0] in reserved]
+    others = [p for p in picked if p[0] not in reserved][: max(0, top - len(firsts))]
+    head = sorted([*others, *firsts], key=lambda p: place[p[0]])
+    return head + [p for p in picked if p not in head]
 
 
 def _popularity(candidate: Candidate, settings: SuggestSettings) -> float:
@@ -721,12 +751,14 @@ def _pick(
     themes: list[int | None],
     new: list[bool],
     settings: SuggestSettings,
+    reserved: Sequence[int] = (),
 ) -> list[tuple[int, str | None]]:
     """(index, limit it went over or None) of the picked Candidates, in `order`.
 
-    Up to `new_channel_slots` of the best never-watched-channel Candidates first, then the
-    best of the rest within the limits; the Theme limit, then the channel limit, are lifted
-    only when `count` can't be filled otherwise."""
+    The `reserved` Candidates first (past the limits if need be), then up to
+    `new_channel_slots` of the best never-watched-channel Candidates, then the best of the
+    rest within the limits; the Theme limit, then the channel limit, are lifted only when
+    `count` can't be filled otherwise."""
     picked: dict[int, str | None] = {}
     channels: Counter[str] = Counter()
     per_theme: Counter[int] = Counter()
@@ -745,11 +777,13 @@ def _pick(
         if (theme := themes[i]) is not None:
             per_theme[theme] += 1
 
+    for i in reserved:
+        take(i, over(i, True, True))
     new_taken = 0
     for i in order:
         if new_taken >= min(settings.new_channel_slots, settings.count):
             break
-        if new[i] and over(i, True, True) is None:
+        if new[i] and i not in picked and over(i, True, True) is None:
             take(i, None)
             new_taken += 1
     for channel_limit, theme_limit in ((True, True), (True, False), (False, False)):

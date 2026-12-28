@@ -1106,7 +1106,7 @@ Translate what the user says into the inputs; keep other nuances out of them:
   10,000 Data API quota units: use one, and more only for distinct subjects. They replace
   the request for searching and for judging fit; without them, a request is searched as
   said (one search). Candidates that fit come first; the rest only fill the list. With
-  several searches, each that has fitting Candidates gets one among the first 5.
+  several searches, each that has fitting Candidates gets one among the first {searches_top}.
 - familiarity: "usual" (default) ranks what is closest to what they watched first.
   "adjacent" when they want something related to their taste but not more of the same.
   "new" when they want something unlike what they usually watch: closeness and favourite
@@ -1470,6 +1470,7 @@ def _add_suggest_videos(
             rest_days=f"{settings.rest_days:g}",
             seconds=f"{settings.time_limit_seconds:g}",
             max_searches=MAX_SEARCHES,
+            searches_top=settings.searches_in_top,
         ),
         annotations=ToolAnnotations(
             title="Suggest videos",

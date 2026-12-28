@@ -19,7 +19,7 @@ There is no other auth: make the path a long random secret, e.g. `/mcp-$(openssl
 | `search_youtube(query, include_seen=false, include_shorts=false, limit=10)` | YouTube search (Data API, 100 quota units per call). Seen videos and Shorts left out unless asked for. |
 | `get_up_next(video, include_seen=false, include_shorts=false, limit=10)` | YouTube's personalised Up next list for a video. Falls back to a search for its title and channel (100 units) when Up next can't be read. |
 | `get_home_feed(include_seen=false, include_shorts=false, limit=10)` | Your YouTube home feed, top first. Seen videos and Shorts left out unless asked for. |
-| `get_video(id_or_url)` | Title, channel, tags, topics (YouTube's topic categories), description, duration, publish date and URL for a video ID or watch / youtu.be / shorts URL. Cached locally. |
+| `get_video(id_or_url)` | Title, channel, tags, topics (YouTube's topic categories), description, duration, publish date, view count and URL for a video ID or watch / youtu.be / shorts URL. Cached locally; details cached before view counts were fetched show none until a `suggest_videos` call with `popular` fetches them again. |
 | `search_history(query, limit=10)` | Search your Watch history (titles and channels) by keyword, then by meaning, Shorts included. Works offline from the Store. |
 | `get_recent_watch_history(limit=10, offset=0, include_shorts=false)` | What you watched most recently, newest first, with each video's Watch day. One entry per video (its latest watch); Shorts hidden unless asked for; page back with `offset`. Works offline from the Store. |
 | `get_liked(limit=10)` | Your Liked videos, most recently liked first, Shorts left out. Works offline from the Store. |
@@ -107,7 +107,8 @@ Claude translates what you ask into the tool's inputs (the tool description tell
   source once details are known. Videos of unknown publish date are left out, and the list is
   never filled with older ones: it can hold fewer than 10.
 - `popular`: adds up to 0.1 by view count, log-scaled (10 million views or more get it all),
-  so the biggest video doesn't always win. View counts come with the video details; details
+  so the biggest video doesn't always win. Without the embedding model (YouTube's order),
+  Candidates are instead sorted by view count, fit first. View counts come with the video details; details
   cached before view counts were fetched are fetched again only when a call with `popular`
   needs them (as for publish dates: never all at once, and a failed refetch serves the cache).
 
@@ -116,7 +117,9 @@ the list. A Candidate fits when, for one of the searches (or the Request), its s
 it plus a bonus for its place in that search's results (0.4 for the top result, falling to 0
 at place 20) reaches 0.4: short queries match weakly by similarity alone. Without vectors, the
 searched Candidates fit. With several searches, each one that has fitting Candidates has one
-among the first 5. If a search fails (quota used up, no key), it is named in the notice and
+among the first 5: before anything else, each search not yet represented keeps its first
+fitting Candidate whose channel has room among those kept, or, if none has, its first one
+past the channel limit. If a search fails (quota used up, no key), it is named in the notice and
 the other sources and searches still answer.
 
 The list is varied: at most 2 per channel, at most 3 per Theme (no Theme limit with a

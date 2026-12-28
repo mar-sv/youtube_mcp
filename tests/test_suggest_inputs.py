@@ -2,6 +2,7 @@
 familiarity, maximum age and popular."""
 
 import sqlite3
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -12,7 +13,7 @@ from fastmcp.exceptions import ToolError
 
 from tests.conftest import MakeServer
 from tests.fakes import FakeClock, FakeDataApi, FakeEmbedder, FakeSession, entry, up_next, video
-from tests.test_suggest_videos import SlowUpNext, cand, feed, ids, suggest, watched
+from tests.test_suggest_videos import Hang, SlowUpNext, cand, feed, ids, suggest, watched
 from youtube_mcp.data_api import DataApiError, QuotaExceeded, VideoDetails
 from youtube_mcp.embedder import EmbedderUnavailable
 from youtube_mcp.store import Store
@@ -415,3 +416,141 @@ async def test_a_failed_view_count_refetch_serves_the_cached_details(
 
     assert ids(found) == ["home0000001"] and found["items"][0]["title"] == "Cached title"
     assert "views" not in found["items"][0]["reason"]
+
+
+async def test_a_search_stays_represented_when_its_candidates_share_a_full_channel(
+    make_server: MakeServer, session: FakeSession
+):
+    session.watch(*(watched(n, f"Clip subject1 day {n}") for n in range(3)))
+    pots = [video(f"pots{n:07d}", f"Pots subject1 {n}", f"Potter {n}") for n in range(11)]
+    pots[0] = video("pots0000000", "Pots subject1 0", "Crafts")
+    pots[1] = video("pots0000001", "Pots subject1 1", "Crafts")
+    looms = [video(f"loom{n:07d}", f"Looms subject2 {n}", "Crafts") for n in range(2)]
+    api = feed(session, cand("other000001", "City walk at night"))
+    api.results = {"subject1 pots": [v.id for v in pots], "subject2 looms": [v.id for v in looms]}
+    api.videos.update({v.id: v for v in [*pots, *looms]})
+    for familiarity in MODES:
+        async with Client(make_server(api, suggest=ON)) as c:
+            found = await suggest(
+                c, searches=["subject1 pots", "subject2 looms"], familiarity=familiarity
+            )
+
+        assert len(found["items"]) == 10, familiarity
+        assert any(i.startswith("loom") for i in ids(found)[:5]), familiarity
+        assert [i["channel"] for i in found["items"]].count("Crafts") == 2, familiarity
+
+
+async def test_a_reserved_search_pick_holds_past_a_channel_full_of_other_reserved_picks(
+    make_server: MakeServer, session: FakeSession
+):
+    searches = {
+        "subject1 pots": "Pots subject1",
+        "subject2 looms": "Looms subject2",
+        "subject3 glass": "Glass subject3",
+    }
+    others = [cand(f"othr{n:07d}", f"Clip {n}", f"Channel {n}") for n in range(10)]
+    api = feed(session, *others)
+    for n, (query, title) in enumerate(searches.items()):
+        found_ids = [f"srch{n}{m:06d}" for m in range(2)]
+        api.results[query] = found_ids
+        api.videos.update({i: video(i, f"{title} {i}", "Crafts") for i in found_ids})
+    async with Client(make_server(api, suggest=ON)) as c:
+        found = await suggest(c, searches=list(searches))
+
+    assert {i[:5] for i in ids(found)[:3]} == {"srch0", "srch1", "srch2"}
+    assert [i["channel"] for i in found["items"]].count("Crafts") == 3
+    assert sum("per-channel limit" in i["reason"] for i in found["items"]) == 1
+
+
+class HangingSearch(FakeDataApi):
+    """A Data API whose search for `query` takes `hang`'s time, then hangs."""
+
+    def __init__(self, query: str, hang: Hang, videos: list[VideoDetails]):
+        super().__init__(videos)
+        self.query, self.hang = query, hang
+
+    def search(
+        self, query: str, max_results: int, published_after: datetime | None = None
+    ) -> list[str]:
+        if query == self.query:
+            self.hang()
+        return super().search(query, max_results, published_after)
+
+
+async def test_three_searches_share_the_bounded_wait_and_a_hanging_one_is_skipped(
+    make_server: MakeServer, session: FakeSession, clock: FakeClock
+):
+    hang = Hang(clock, 31)
+    hang.armed = True
+    home = cand("home0000001", "Home")
+    found_videos = [video("srch0000001"), video("srch0000002"), video("srch0000003")]
+    api = HangingSearch("timber framing", hang, [home[1], *found_videos])
+    api.results = {
+        "log cabin build": ["srch0000001"],
+        "timber framing": ["srch0000002"],
+        "roof shingles": ["srch0000003"],
+    }
+    session.home = [home[0]]
+    try:
+        async with Client(make_server(api, suggest=ON)) as c:
+            found = await suggest(
+                c,
+                searches=["log cabin build", "timber framing", "roof shingles"],
+                familiarity="new",
+            )
+            answered = not hang.finished
+    finally:
+        hang.let_finish()
+
+    assert answered
+    assert set(ids(found)) == {"home0000001", "srch0000001", "srch0000003"}
+    assert "YouTube search for “timber framing” (no answer in time)" in found["notice"]
+
+
+async def test_negative_subject_feedback_is_ignored_when_a_search_asks_for_it(
+    make_server: MakeServer, session: FakeSession
+):
+    session.watch(*(watched(n, f"Trail running day {n}") for n in range(3)))
+    api = feed(session, cand("runs0000001", "Ultra marathon"), cand("other000001", "City walk"))
+    async with Client(make_server(api, suggest=ON)) as c:
+        await c.call_tool(
+            "give_feedback",
+            {"kind": "subject", "target": "trail running", "sentiment": "negative"},
+        )
+        asked = await suggest(c, request="something to train for", searches=["marathon"])
+        other = await suggest(c, request="something to train for", searches=["city walk"])
+
+    runs = {i["id"]: i["reason"] for i in asked["items"]}["runs0000001"]
+    assert "ranked lower" not in runs
+    runs = {i["id"]: i["reason"] for i in other["items"]}["runs0000001"]
+    assert "ranked lower: about the subject “trail running”" in runs
+
+
+@pytest.fixture
+def local_zone_utc_plus_2(monkeypatch: pytest.MonkeyPatch):
+    """The machine's local zone set to UTC+2 for the test."""
+    monkeypatch.setenv("TZ", "Etc/GMT-2")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+async def test_offers_count_by_local_day_not_utc_day(
+    make_server: MakeServer, session: FakeSession, clock: FakeClock, local_zone_utc_plus_2: None
+):
+    api = feed(session, cand("home0000001", "Home"))
+    clock.now = datetime(2026, 1, 1, 21, 30, tzinfo=UTC)  # 23:30 on Jan 1 locally
+    async with Client(make_server(api, suggest=ON)) as c:
+        first = await suggest(c)
+        clock.advance(hours=1)  # 00:30 on Jan 2 locally, still Jan 1 in UTC
+        second = await suggest(c)
+        clock.advance(hours=1)  # the same local day: not counted
+        again = await suggest(c)
+        clock.advance(days=1)  # Jan 3 locally, Jan 2 in UTC
+        third = await suggest(c)
+        clock.advance(minutes=5)
+        after = await suggest(c)
+
+    assert ids(first) == ids(second) == ids(again) == ids(third) == ["home0000001"]
+    assert ids(after) == [] and "1 resting" in after["hint"]
