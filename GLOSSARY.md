@@ -47,3 +47,31 @@ _Avoid_: Related videos, recommendations
 **Seen video**:
 A video in the Watch history. Excluded from suggestions by default.
 _Avoid_: Watched, viewed
+
+**Candidate**:
+A video being considered for suggestion, before ranking.
+_Avoid_: Result, option
+
+**Suggestion**:
+A Candidate the server actually offered the user.
+_Avoid_: Recommendation, pick
+
+**Find**:
+A Suggestion the user would watch and didn't already know about. What suggestions aim for; a familiar channel or subject can still give one.
+_Avoid_: Hit, discovery
+
+**Rating**:
+The user's own verdict on a Candidate for a given Request, made without knowing how the Candidate was found: whether they would watch it, and whether they already knew about it. Used to measure suggestions.
+_Avoid_: Label, score
+
+**Judge verdict**:
+An LLM's estimate of the user's Rating. Never counts as a Rating.
+_Avoid_: LLM rating
+
+**Request**:
+What the user asks suggestions for, in their own words (e.g. "nice running videos"). Suggestions can also be asked for without one.
+_Avoid_: Query, prompt
+
+**Feedback**:
+What the user says they think of a Suggestion, a channel or a subject in everyday use, good or bad. Not watching a Suggestion is not Feedback, and Feedback is not a Rating.
+_Avoid_: Dislike, reaction
