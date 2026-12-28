@@ -8,6 +8,7 @@ scripts run the same `rank` on stored Candidates, varying `SuggestSettings`.
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 
 import numpy as np
 from numpy.typing import NDArray
@@ -61,6 +62,11 @@ class SuggestSettings:
     """A Candidate belongs to the Theme whose centroid it is most similar to, at least this."""
     close_similarity: float = 0.5
     """A reason calls a Candidate close to its nearest video at this similarity or more."""
+    rest_after_offers: int = 3
+    """A video offered this many times unanswered rests: hidden from the Suggestions."""
+    rest_days: float = 30
+    """A resting video is hidden for this many days from its last offer; then its count of
+    offers starts again."""
     request_fit: float = 0.4
     """A Candidate fits the Request when its fit reaches this: its similarity to the
     Request plus its search bonus. Candidates that fit come first, ordered by taste."""
@@ -171,6 +177,29 @@ def build_taste(
         known_channels=frozenset(v.channel for v in [*watched, *liked]),
         themes=[_unit(t) for t in themes],
     )
+
+
+def resting(
+    offers: Iterable[tuple[str, datetime]], now: datetime, settings: SuggestSettings
+) -> set[str]:
+    """The videos resting at `now`, from their unanswered offers (video id, when offered):
+    the `rest_after_offers`th offer since the last rest ended hides a video for `rest_days`.
+
+    Not a dislike: it says nothing about similar videos or the channel. Seen videos are
+    left out anyway; offers answered by Feedback are for the caller to leave out."""
+    rest = timedelta(days=settings.rest_days)
+    count: Counter[str] = Counter()
+    until: dict[str, datetime] = {}
+    for video_id, at in sorted(offers, key=lambda o: o[1]):
+        if video_id in until:
+            if at < until[video_id]:
+                continue  # offered while resting (e.g. settings changed): not counted
+            del until[video_id]
+        count[video_id] += 1
+        if count[video_id] >= settings.rest_after_offers:
+            until[video_id] = at + rest
+            count[video_id] = 0
+    return {v for v, end in until.items() if now < end}
 
 
 @dataclass(frozen=True)
