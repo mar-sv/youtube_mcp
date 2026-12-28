@@ -200,6 +200,24 @@ async def test_details_cached_before_vectors_existed_are_fetched_again_and_kept_
     assert embedder.embedded[-1] == "King of the desert 0 — Film 0. Running"
 
 
+async def test_details_of_liked_shorts_never_watched_are_not_fetched(
+    make_server: MakeServer, session: FakeSession
+):
+    session.watch(entry("watched0001", "Trail running", "Runner"))
+    session.watch(entry("watchshort1", "Quick tip", "Runner", short=True))
+    session.like(entry("likedshort1", "Funny clip", "Clips", short=True))
+    session.like(entry("liked000001", "Loved bagels", "Baker"))
+    api = FakeDataApi()
+    async with Client(make_server(api)) as c:
+        await c.call_tool("refresh", {})
+
+    assert sorted(i for batch in api.calls for i in batch) == [
+        "liked000001",
+        "watched0001",
+        "watchshort1",
+    ]
+
+
 class QuotaAfter(FakeDataApi):
     """Answers `calls` batches, then reports the quota used up."""
 

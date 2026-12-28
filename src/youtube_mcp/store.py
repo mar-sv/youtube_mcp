@@ -518,15 +518,21 @@ class Store:
     def videos_without_details(self) -> list[str]:
         """Ids of stored Taste signals with no cached details, or details cached before
         topics were fetched (before #24; kept until replaced), that the Data API has not
-        already reported unavailable: Watch history newest first, then Liked videos."""
+        already reported unavailable: Watch history newest first, then Liked videos.
+
+        Liked Shorts not in the Watch history are left out: neither Themes nor
+        `search_history` use them, so their details would spend quota for nothing. Same
+        rule as `shorts.is_short`, in SQL."""
         with self._lock:
             rows = self._db.execute(
                 "SELECT id FROM (SELECT id, 0 AS src, -seq AS pos FROM watch_history "
                 "UNION ALL SELECT id, 1, position FROM liked_videos "
-                "WHERE id NOT IN (SELECT id FROM watch_history)) "
+                "WHERE id NOT IN (SELECT id FROM watch_history) AND instr(url, ?) = 0 "
+                "AND NOT coalesce(duration_seconds > 0 AND duration_seconds <= ?, 0)) "
                 "WHERE id NOT IN (SELECT id FROM video_details "
                 "WHERE json_type(details, '$.topics') IS NOT NULL) "
-                "AND id NOT IN (SELECT id FROM unavailable_videos) ORDER BY src, pos"
+                "AND id NOT IN (SELECT id FROM unavailable_videos) ORDER BY src, pos",
+                (SHORTS_PATH, SHORT_MAX_SECONDS),
             ).fetchall()
         return [id_ for (id_,) in rows]
 
