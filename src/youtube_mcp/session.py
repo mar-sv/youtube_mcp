@@ -163,7 +163,7 @@ class FirefoxSession:
             seen_tokens: set[str] = set()
             while True:
                 # Per page: a long read can cross midnight, which moves "Today".
-                zone, offset_minutes, today = _request_zone(self._now())
+                zone, offset_minutes, today = request_zone(self._now())
                 context = youtube._extract_context()
                 # yt-dlp forces UTC; ask for local days instead, with English day headers.
                 context["client"].update(
@@ -339,7 +339,7 @@ def _is_shorts_command(command: Any) -> bool:
     )
 
 
-def _request_zone(now: datetime) -> tuple[str, int, date]:
+def request_zone(now: datetime) -> tuple[str, int, date]:
     """The timezone to request the Watch history in, its UTC offset in minutes, and today
     there. YouTube files the history by the IANA `timeZone` (it ignores utcOffsetMinutes),
     and Python can't name the local zone portably, so a whole-hour local offset is sent as

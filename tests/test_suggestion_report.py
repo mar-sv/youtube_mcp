@@ -3,6 +3,8 @@ in a temporary folder (spec #26, ticket #37)."""
 
 import re
 import sqlite3
+import time
+from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
@@ -223,7 +225,7 @@ def test_a_store_from_before_suggestion_logging_is_refused_not_migrated(
     db.close()
     before = world.path.read_bytes(), world.path.stat().st_mtime_ns
 
-    with pytest.raises(SystemExit, match="older version.*no suggestion_log table.*never migrates"):
+    with pytest.raises(SystemExit, match="different version.*no suggestion_log table.*never"):
         world.report(capsys)
 
     assert (world.path.read_bytes(), world.path.stat().st_mtime_ns) == before
@@ -234,3 +236,66 @@ def test_a_missing_store_is_reported(tmp_path: Path):
     with pytest.raises(SystemExit, match="No Store at"):
         report(["--store", str(tmp_path / "none.db"), "--now", NOW.isoformat()])
     assert not (tmp_path / "none.db").exists()
+
+
+def test_only_what_happened_by_now_counts(world: World, capsys: pytest.CaptureFixture[str]):
+    world.offer(["future00001"], NOW + timedelta(hours=1))
+    world.offer(["latefb00001", "undone00001", "changed0001"], days_ago(20))
+    world.offer(["latewatch01"], days_ago(13))
+    world.feedback("video", "latefb00001", NOW + timedelta(hours=1))
+    seq = world.feedback("video", "undone00001", days_ago(19))
+    world.store.undo_feedback(seq, NOW + timedelta(hours=1))  # still in effect at NOW
+    world.feedback("video", "changed0001", days_ago(19))
+    world.feedback("video", "changed0001", days_ago(18), positive=True)
+    world.watch("latewatch01", day(-1), 90)  # tomorrow, in the window: after the report
+
+    out = world.report(capsys, "--list")
+
+    assert "4 videos in 4 offers" in out and "future00001" not in out
+    negative = out.split("Negative Feedback:\n")[1].split("\n\n")[0]
+    assert "undone00001" in negative
+    assert count(out, "Negative Feedback") == 1
+    assert count(out, "Watched") == 0
+    assert count(out, "Unknown") == 2
+    assert count(out, "Still open") == 1
+
+
+@pytest.fixture
+def local_zone(monkeypatch: pytest.MonkeyPatch):
+    """Sets this process's local timezone."""
+
+    def set_zone(name: str) -> None:
+        monkeypatch.setenv("TZ", name)
+        time.tzset()
+
+    yield set_zone
+    monkeypatch.undo()
+    time.tzset()
+
+
+@pytest.mark.parametrize(
+    ("zone", "watch_days", "watched"),
+    [
+        # +5:30: the server files Watch days as UTC days; the offer's UTC day is the 9th.
+        ("Asia/Kolkata", (9, 23), True),
+        ("Asia/Kolkata", (8, 24), False),
+        # +3, a whole hour: Watch days are local days; the offer's local day is the 10th.
+        ("Etc/GMT-3", (10, 24), True),
+        ("Etc/GMT-3", (9, 25), False),
+    ],
+)
+def test_offer_days_are_in_the_zone_watch_days_are_filed_in(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    local_zone: Callable[[str], None],
+    zone: str,
+    watch_days: tuple[int, ...],
+    watched: bool,
+):
+    local_zone(zone)
+    for watch_day in watch_days:
+        world = World(tmp_path / str(watch_day))
+        world.offer(["video000001"], datetime(2026, 2, 9, 22, tzinfo=UTC))
+        world.watch("video000001", date(2026, 2, watch_day), 90)
+
+        assert count(world.report(capsys), "Watched") == int(watched), (zone, watch_day)

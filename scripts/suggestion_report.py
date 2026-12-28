@@ -18,14 +18,20 @@ Each video counts once, however often it was offered, in exactly one group:
 - Watched: Watch progress at least 50% on a Watch day 0 to 14 days after the day of one of
   its offers. Watch days have no time of day, so a watch on the day of an offer counts as
   after it: Seen videos are never suggested, so a watch recorded before the offer would
-  have kept it out. The Store keeps a video's latest watch only.
+  have kept it out. The Store keeps a video's latest watch only: a rewatch after the window,
+  or a later partial rewatch that lowers its progress, replaces a watch inside it, and the
+  video counts as unknown.
 - Unknown: neither, and the last offer at least 14 days before now.
 - Still open: neither yet, and the last offer less than 14 days before now. Listed apart,
   not counted in the groups above.
 
-Days are this machine's local days, as Watch days are. `--now` (ISO time; without a
-timezone, local) fixes the report's time; default: the current time. Prints video ids but
-no titles, channels or Requests unless `--titles` is passed.
+Negative Feedback on a subject isn't counted: a subject can't be tied to one video.
+
+Offer days are taken in the zone the server files Watch days in (`session.request_zone`:
+the local zone with a whole-hour UTC offset, else UTC). `--now` (ISO time; without a
+timezone, local) fixes the report's time; default: the current time. Offers, Feedback and
+Watch days after it are ignored; watches are as of the Store's last refresh. Prints video
+ids but no titles, channels or Requests unless `--titles` is passed.
 """
 
 import argparse
@@ -34,9 +40,10 @@ import textwrap
 from collections.abc import Sequence
 from contextlib import closing
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 
+from youtube_mcp.session import request_zone
 from youtube_mcp.store import default_path, feedback_key
 
 WATCHED_PERCENT = 50
@@ -47,7 +54,7 @@ NEEDED = {
     "watch_history": {"id", "title", "channel", "watched_on", "watched_percent"},
     "video_details": {"id", "details"},
 }
-"""The tables and columns read; a Store without them predates suggestion logging."""
+"""The tables and columns read; a Store without them is from a different version."""
 GROUPS = ("Watched", "Negative Feedback", "Unknown")
 OPEN = "Still open"
 
@@ -86,17 +93,31 @@ class Read:
 def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     parser.add_argument("--store", type=Path, default=default_path(), help="the live Store")
-    parser.add_argument("--now", type=_time, help="the report's time (ISO); default: now")
+    parser.add_argument(
+        "--now",
+        type=_time,
+        help="the report's time (ISO); default: now. Watches are as of the Store's last refresh",
+    )
     parser.add_argument("--list", action="store_true", help="list the videos of each group")
     parser.add_argument("--titles", action="store_true", help="show titles, channels, Requests")
     args = parser.parse_args(argv)
     now: datetime = args.now or datetime.now(UTC)
 
+    zone = watch_zone(now)
     read = read_store(args.store.expanduser().resolve(), now)
     in_effect = _in_effect(read.feedback, now)
+    today = now.astimezone(zone).date()
     for v in read.offered.values():
-        classify(v, in_effect, now)
-    print(render(read.offered, now, args.store, show_all=args.list, titles=args.titles))
+        if v.watch_day is not None and v.watch_day > today:  # watched after `now`
+            v.watch_day = v.watched_percent = None
+        classify(v, in_effect, now, zone)
+    print(render(read.offered, now, args.store, zone, show_all=args.list, titles=args.titles))
+
+
+def watch_zone(now: datetime) -> tzinfo:
+    """The zone the server files Watch days in at `now`."""
+    _, minutes, _ = request_zone(now.astimezone())
+    return timezone(timedelta(minutes=minutes))
 
 
 def read_store(path: Path, now: datetime) -> Read:
@@ -141,13 +162,16 @@ def read_store(path: Path, now: datetime) -> Read:
             ]
             db.execute("COMMIT")
     except sqlite3.Error as e:
-        raise SystemExit(f"Couldn't read the Store at {path}: {e}") from None
+        hint = " The server is writing to it; run again." if "locked" in str(e) else ""
+        raise SystemExit(f"Couldn't read the Store at {path}: {e}.{hint}") from None
     for v in offered.values():
         v.offers.sort()
     return Read(offered, feedback)
 
 
-def classify(v: Offered, in_effect: dict[tuple[str, str], Feedback], now: datetime) -> None:
+def classify(
+    v: Offered, in_effect: dict[tuple[str, str], Feedback], now: datetime, zone: tzinfo
+) -> None:
     """Put `v` in exactly one group (see the module docstring)."""
     first, last = v.offers[0], v.offers[-1]
     targets = [("video", v.video_id)] + ([("channel", v.channel)] if v.channel else [])
@@ -157,7 +181,7 @@ def classify(v: Offered, in_effect: dict[tuple[str, str], Feedback], now: dateti
             v.negative = f
             v.group = "Negative Feedback"
             return
-    if watched(v):
+    if watched(v, zone):
         v.group = "Watched"
     elif now - last < WINDOW:
         v.group = OPEN
@@ -165,16 +189,22 @@ def classify(v: Offered, in_effect: dict[tuple[str, str], Feedback], now: dateti
         v.group = "Unknown"
 
 
-def watched(v: Offered) -> bool:
+def watched(v: Offered, zone: tzinfo) -> bool:
     if v.watch_day is None or v.watched_percent is None:
         return False
     if v.watched_percent < WATCHED_PERCENT:
         return False
-    return any(_day(o) <= v.watch_day <= _day(o) + WINDOW for o in v.offers)
+    return any(_day(o, zone) <= v.watch_day <= _day(o, zone) + WINDOW for o in v.offers)
 
 
 def render(
-    offered: dict[str, Offered], now: datetime, store: Path, *, show_all: bool, titles: bool
+    offered: dict[str, Offered],
+    now: datetime,
+    store: Path,
+    zone: tzinfo,
+    *,
+    show_all: bool,
+    titles: bool,
 ) -> str:
     groups = {g: [v for v in offered.values() if v.group == g] for g in (*GROUPS, OPEN)}
     offers = sum(len(v.offers) for v in offered.values())
@@ -189,27 +219,33 @@ def render(
         if groups[g]:
             lines += ["", f"{g}:"]
             for v in groups[g]:
-                lines += _row(v, now, titles)
+                lines += _row(v, now, zone, titles)
     how = (
         "How: each video counts once, in one group. Watched: Watch progress at least "
         f"{WATCHED_PERCENT}% on a Watch day 0-{WINDOW.days} days after the day of one of its "
         "offers; Watch days have no time of day, so a watch on an offer's day counts as after "
         "it (Seen videos aren't suggested). Negative Feedback: on the video or its channel, "
-        "given after its first offer, not undone; it wins over a watch. Unknown: neither, "
+        "given after its first offer, not undone; it wins over a watch (negative subject "
+        "Feedback isn't counted: a subject can't be tied to one video). Unknown: neither, "
         f"last offer {WINDOW.days}+ days ago. Still open: neither yet, last offer less than "
-        f"{WINDOW.days} days ago. Days are local days."
+        f"{WINDOW.days} days ago. The Store keeps a video's latest watch only: a rewatch "
+        "after the window, or a later partial one, replaces a watch inside it, and the video "
+        "counts as unknown. Offer days are in the zone Watch days are filed in."
     )
     lines += ["", *textwrap.wrap(how, 88)]
     return "\n".join(lines)
 
 
-def _row(v: Offered, now: datetime, titles: bool) -> list[str]:
-    parts = [f"offered {len(v.offers)}x, first {_day(v.offers[0])}, last {_day(v.offers[-1])}"]
+def _row(v: Offered, now: datetime, zone: tzinfo, titles: bool) -> list[str]:
+    first, last = _day(v.offers[0], zone), _day(v.offers[-1], zone)
+    parts = [f"offered {len(v.offers)}x, first {first}, last {last}"]
     if v.watch_day is not None or v.watched_percent is not None:
         percent = "?" if v.watched_percent is None else f"{v.watched_percent}%"
         parts.append(f"last watch {v.watch_day or 'day unknown'} at {percent}")
     if v.negative:
-        parts.append(f"negative Feedback on the {v.negative.kind} {_day(v.negative.given_at)}")
+        parts.append(
+            f"negative Feedback on the {v.negative.kind} {_day(v.negative.given_at, zone)}"
+        )
     if v.group == OPEN:
         left = WINDOW - (now - v.offers[-1])
         parts.append(f"{left.days + (1 if left.seconds else 0)} days left")
@@ -229,7 +265,7 @@ def _check_schema(db: sqlite3.Connection, path: Path) -> None:
         if missing := sorted(columns - have):
             what = f"no {table} table" if not have else f"{table} lacks {', '.join(missing)}"
             raise SystemExit(
-                f"The Store at {path} is from an older version ({what}). Start the current "
+                f"The Store at {path} is from a different version ({what}). Start the current "
                 "server once to update it; this script only reads a Store, never migrates it."
             )
 
@@ -257,9 +293,9 @@ def _local(at: datetime) -> datetime:
     return at.astimezone()
 
 
-def _day(at: datetime) -> date:
-    """The local day of `at`, as Watch days are filed."""
-    return _local(at).date()
+def _day(at: datetime, zone: tzinfo) -> date:
+    """The day of `at` in `zone`, the zone Watch days are filed in."""
+    return at.astimezone(zone).date()
 
 
 if __name__ == "__main__":
