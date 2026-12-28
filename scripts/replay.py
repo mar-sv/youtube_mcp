@@ -4,8 +4,9 @@ Usage: uv run python -m scripts.replay [--set FOLDER] [--show-text]
 
 Counts Finds (would watch, didn't know) in the top 5 of each Request: the ranking's
 (`suggest.rank`, the server's own code, on the set's Candidates and the Taste of the
-frozen Store) against the baseline's (YouTube's order: home feed without a Request,
-search with one). The Feedback in effect when the set was collected applies as in the
+frozen Store, with each Request's stored inputs) against the baseline's (YouTube's order
+for the same searches and limits, the searches taking turns; the home feed without a
+Request or searches). The Feedback in effect when the set was collected applies as in the
 server: videos and channels it hides are left out before ranking, the rest moves similar
 Candidates. For each Request, the ranking settings are tuned on the other Requests
 only and tested on it. Passes with at least 5 more Finds than the baseline over all
@@ -16,7 +17,8 @@ random sample, so other settings are scored only within that pool. A Candidate i
 without a Rating is listed, never counted as a Find or a miss: the verdict is PASS or FAIL
 only if it holds whatever those Ratings turn out to be, else UNDECIDED. One rating session
 is weak evidence: it can stop a bad ranking, not prove a good one; and settings tuned on
-about 30 picks mostly fit noise.
+about 30 picks mostly fit noise. Settings only some Requests' inputs use are not tuned
+(`INPUT_SETTINGS`).
 
 Prints no Request or title unless --show-text is given.
 """
@@ -71,7 +73,17 @@ of it is in a set, and tuning its weights on Ratings would fit those few videos.
 TASTE_SETTINGS = ("watched_most_of", "recency_half_life", "recency_floor")
 """The settings `build_taste` reads; the others only reach `rank`."""
 REQUEST_SETTINGS = ("request_fit", "search_fit", "search_fit_places")
-"""Settings that only matter with a Request."""
+"""Settings that only matter with something to fit: a Request's words or searches."""
+INPUT_SETTINGS = (
+    "near_duplicate_similarity",
+    "related_similarity",
+    "search_place_boost",
+    "popular_boost",
+    "popular_views",
+    "searches_in_top",
+)
+"""Settings only some Requests' inputs use (familiarity, popular, several searches): not
+tuned, since a held-out Request may be the only one using them."""
 
 
 def grid(base: SuggestSettings = SERVER) -> list[SuggestSettings]:
@@ -140,7 +152,8 @@ class Replay:
 
     def ranking(self, request: SetRequest, settings: SuggestSettings) -> Scored:
         """The ranking's top picks for `request`, scored by its Ratings."""
-        if request.request is None:  # settings that can't change the ranking share a result
+        asked = request.request
+        if asked is None or not asked.targets:  # settings that can't change it share a result
             settings = replace(settings, **{n: getattr(SERVER, n) for n in REQUEST_SETTINGS})
         key = (request.id, settings)
         if key not in self._tops:
@@ -148,7 +161,7 @@ class Replay:
                 self.candidates(request),
                 self._taste(settings),
                 settings,
-                request.request,
+                asked,
                 self.feedback,
             )
             self._tops[key] = self.scored(request, [r.candidate.video.id for r in ranked[:TOP]])
@@ -292,6 +305,9 @@ def _report(
             else ""
         )
         + ". Its settings are the server's, not tuned.",
+        "Settings only some Requests' inputs use (familiarity, popular, several searches) "
+        "stay at the server's, not tuned, as a held-out Request may be the only one using "
+        f"them: {', '.join(INPUT_SETTINGS)}.",
     ]
     hidden = sum(replay.hidden(r) for r in rating_set.requests)
     if hidden:
@@ -362,7 +378,17 @@ def _settings(settings: SuggestSettings) -> str:
 
 def _text(h: HeldOut) -> list[str]:
     videos = {c.video.id: c.video for c in h.request.candidates}
-    lines = [f"  Request: {h.request.text or '(none)'}"]
+    r = h.request
+    lines = [f"  Request: {r.text or '(none)'}"]
+    inputs = [
+        *(f"search “{s.text}”" for s in r.searches),
+        *([f"familiarity {r.familiarity}"] if r.familiarity != "usual" else []),
+        *([f"max_age_days {r.max_age_days}"] if r.max_age_days else []),
+        *(["popular"] if r.popular else []),
+        *([f"max_minutes {r.max_minutes}"] if r.max_minutes else []),
+    ]
+    if inputs:
+        lines.append(f"  Inputs: {'; '.join(inputs)}")
     for which, scored in (("ranking", h.ranking), ("baseline", h.baseline)):
         for p in scored.picks:
             mark = "unrated" if p in scored.unrated else "Find" if p in scored.found else "-"

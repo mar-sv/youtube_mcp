@@ -4,9 +4,11 @@ A rating set is one folder (default ~/.youtube_mcp/rating_set: it holds personal
 so never inside the repo) holding:
 
 - `set.json`: the Requests and their Candidates (`load_set`). Per Request: its text
-  (null: no Request) and vector, its Candidates with their details, every source that
-  listed them with their place (0 = top) and their vectors, and `baseline`, the set's
-  Candidates in YouTube's own order (home feed without a Request, YouTube search with one).
+  (null: no Request) and vector, the other suggest_videos inputs it was collected with
+  (searches with their vectors, familiarity, max_age_days, popular, max_minutes; absent in
+  sets collected before them: the defaults), its Candidates with their details, every
+  source that listed them with their place (0 = top) and their vectors, and `baseline`, the
+  set's Candidates in YouTube's own order (`baseline_order`).
 - `store-<token>.db`, named in `set.json`: a frozen copy of the Store taken when the set
   was collected, so that later watches can't leak into a replay (`frozen_store`). Each set
   has its own name, so a new set replaces an old one by replacing `set.json` alone.
@@ -19,10 +21,12 @@ so never inside the repo) holding:
 Vectors are stored as float32 values written as JSON numbers, which read back exactly.
 """
 
+import itertools
 import json
 import os
 import random
 import tempfile
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -33,7 +37,15 @@ from numpy.typing import NDArray
 
 from youtube_mcp.data_api import VideoDetails
 from youtube_mcp.store import Store
-from youtube_mcp.suggest import HOME_FEED, YOUTUBE_SEARCH, Candidate, Request
+from youtube_mcp.suggest import (
+    HOME_FEED,
+    USUAL,
+    YOUTUBE_SEARCH,
+    Candidate,
+    Familiarity,
+    Request,
+    Search,
+)
 
 SET_FILE = "set.json"
 STORE_FILE = "store.db"
@@ -57,15 +69,49 @@ class SetRequest:
     """The video ids of the Candidates the baseline source listed, in its order."""
     notice: str | None = None
     """What gathering reported, e.g. a skipped source."""
+    searches: tuple[Search, ...] = ()
+    """With their vectors."""
+    familiarity: Familiarity = USUAL
+    max_age_days: int | None = None
+    popular: bool = False
+    max_minutes: int | None = None
+    """Applied by gathering only: Candidates are within it."""
 
     @property
     def request(self) -> Request | None:
-        """The Request for `suggest.rank`."""
-        return None if self.text is None else Request(self.text, self.vector)
+        """The Request for `suggest.rank`, as suggest_videos gives it; None when nothing
+        was asked for."""
+        if (
+            self.text is None
+            and not self.searches
+            and self.familiarity == USUAL
+            and self.max_age_days is None
+            and not self.popular
+        ):
+            return None
+        return Request(
+            self.text,
+            self.vector,
+            self.searches,
+            self.familiarity,
+            self.max_age_days,
+            self.popular,
+        )
+
+    @property
+    def baseline_sources(self) -> list[str]:
+        """The sources whose order the baseline takes: the Request's YouTube searches, else
+        the home feed."""
+        request = self.request
+        return [s for s, _, _ in request.targets] if request and request.targets else [HOME_FEED]
 
     @property
     def baseline_source(self) -> str:
-        return HOME_FEED if self.text is None else YOUTUBE_SEARCH
+        """The baseline's sources, for reports: never a search's words."""
+        sources = self.baseline_sources
+        if sources == [HOME_FEED]:
+            return HOME_FEED
+        return YOUTUBE_SEARCH if len(sources) == 1 else "YouTube searches"
 
 
 @dataclass(frozen=True)
@@ -126,6 +172,13 @@ def load_set(folder: Path) -> RatingSet:
                 ],
                 baseline=r["baseline"],
                 notice=r.get("notice"),
+                searches=tuple(
+                    Search(s["text"], _vector(s["vector"])) for s in r.get("searches", [])
+                ),
+                familiarity=r.get("familiarity", USUAL),
+                max_age_days=r.get("max_age_days"),
+                popular=r.get("popular", False),
+                max_minutes=r.get("max_minutes"),
             )
             for r in data["requests"]
         ],
@@ -146,6 +199,11 @@ def write_set(folder: Path, rating_set: RatingSet) -> None:
                 "vector": _listed(r.vector),
                 "baseline": r.baseline,
                 "notice": r.notice,
+                "searches": [{"text": s.text, "vector": _listed(s.vector)} for s in r.searches],
+                "familiarity": r.familiarity,
+                "max_age_days": r.max_age_days,
+                "popular": r.popular,
+                "max_minutes": r.max_minutes,
                 "candidates": [
                     {
                         "video": c.video.model_dump(mode="json", exclude={"url"}),
@@ -224,6 +282,20 @@ def save_ratings(folder: Path, ratings: Ratings) -> None:
         ],
     }
     atomic_write(folder / RATINGS_FILE, json.dumps(data, indent=1))
+
+
+def baseline_order(candidates: Sequence[Candidate], sources: Sequence[str]) -> list[Candidate]:
+    """The Candidates `sources` listed, in YouTube's own order: each source's by place, the
+    sources taking turns (first of each, then second of each, ...), each Candidate once."""
+    listed = [
+        sorted((c for c in candidates if s in c.places), key=lambda c: c.places[s]) for s in sources
+    ]
+    order: dict[str, Candidate] = {}
+    for turn in itertools.zip_longest(*listed):
+        for c in turn:
+            if c is not None:
+                order.setdefault(c.video.id, c)
+    return list(order.values())
 
 
 def rating_order(rating_set: RatingSet, seed: int) -> list[tuple[str, str]]:

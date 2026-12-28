@@ -163,12 +163,45 @@ Two scripts build the blind rating test of ADR 0005 and a third scores it. Every
 `~/.youtube_mcp/rating_set/` (they refuse a folder inside the repo): it is personal data.
 
 1. Write your Requests to `~/.youtube_mcp/rating_requests.txt`, one per line, e.g. 6 of
-   them; a line with just `-` means no Request; blank lines and `#` lines are ignored.
-2. Collect: `uv run python -m scripts.collect_rating_set`. For each Request it gathers
-   Candidates exactly as `suggest_videos` does (home feed, Up next, one YouTube search per
-   Request: 100 quota units each; Seen and Liked videos, Shorts, resting videos and those
-   hidden by Feedback left out) and keeps about 20: YouTube's own top 5 (home feed without a Request, search with
-   one), the current ranking's picks, then random others. It stores their details,
+   them. A line holds the Request's words as you would say them (`-` alone for no
+   Request), then optionally ` | ` and the other `suggest_videos` inputs, separated by
+   `;`:
+
+   | Input | Value |
+   | --- | --- |
+   | `search=<query>` | one YouTube search; repeat for more, at most 3, each at most 100 characters |
+   | `familiarity=<f>` | `usual` (default), `adjacent` or `new` |
+   | `max_age_days=<n>` | only videos published at most n days ago (1 to 36500) |
+   | `popular` | prefer much-viewed videos; takes no value |
+   | `max_minutes=<n>` | only videos at most n minutes long (n ≥ 1) |
+
+   Blank lines and `#` lines are ignored. The words can't hold `|` and are at most 200
+   characters. Invented examples:
+
+   ```
+   # words only: one search for them
+   cozy rainy day cooking videos
+   # no Request: the home feed is the baseline
+   -
+   # searches replace the words for searching and fit
+   short recent clips about kite surfing | search=kite surfing; search=kitesurf tricks; max_age_days=14; max_minutes=10
+   # no Request words, but inputs
+   - | search=woodworking; familiarity=new; popular
+   ```
+
+   A bad line (unknown input, wrong value, a line asking the same as another) stops the
+   script before any quota is spent, naming the line number and the problem but none of
+   its text.
+2. Collect: `uv run python -m scripts.collect_rating_set`. It first prints the quota it
+   will use: 100 units per YouTube search, plus 1 per 50 Candidates whose details aren't
+   cached. For each Request it gathers Candidates exactly as `suggest_videos` does with
+   those inputs (home feed, Up next, a YouTube search for each `search`, else one for the
+   words; the maximum age and length applied to every source; Seen and Liked videos,
+   Shorts, resting videos and those hidden by Feedback left out) and keeps about 20:
+   YouTube's own top 5, the current ranking's picks, then random others. YouTube's own
+   order is that of the same searches, within the same limits; with several searches,
+   their results taken in turns; without searches or words, the home feed's. It stores
+   the inputs (searches with their vectors) and the Candidates' details,
    sources and vectors in `set.json`, and a frozen copy of the Store as
    `store-<token>.db`, named in `set.json`. The live Store is only read, through a
    read-only connection, so the server can keep running; collecting logs no Suggestion.
@@ -182,7 +215,8 @@ Two scripts build the blind rating test of ADR 0005 and a third scores it. Every
    is. Options: `--requests`, `--store`, `--out`,
    `--per-request`, `--baseline`, `--show-text`.
 3. Rate: `uv run python -m scripts.rate --port 8765`, then open the printed URL
-   (`http://127.0.0.1:8765/`). Each page shows a Request, then one Candidate's thumbnail,
+   (`http://127.0.0.1:8765/`). Each page shows a Request's words (never its other
+   inputs), then one Candidate's thumbnail,
    title, channel, length and short description, never where it came from, in a shuffled
    order. Answer with a tap or keys 1-4 (would watch / wouldn't, new to me / knew it);
    ← and → move between items. Each answer is saved at once to `ratings.json`; stop
@@ -193,9 +227,10 @@ Two scripts build the blind rating test of ADR 0005 and a third scores it. Every
    page left running while `--overwrite` replaced its set saves nothing more; restart it.
 
 4. Replay: `uv run python -m scripts.replay`. Offline and without quota, it reruns the
-   server's ranking (`suggest.rank`, with the Taste of the frozen Store) on each Request's
-   Candidates and counts Finds (would watch, didn't know) in its top 5, against YouTube's
-   top 5 (home feed without a Request, search with one). The Feedback in effect when the
+   server's ranking (`suggest.rank`, with the Taste of the frozen Store and each Request's
+   stored inputs) on each Request's Candidates and counts Finds (would watch, didn't
+   know) in its top 5, against YouTube's top 5 as collected (the baseline column says
+   `home feed`, `YouTube search` or `YouTube searches`). The Feedback in effect when the
    set was collected applies as in the server (hidden videos and channels left out, the
    rest moving similar Candidates, with the server's `feedback_*` settings, not tuned);
    Feedback that has no stored vector can't be embedded offline and is reported as not
@@ -206,7 +241,11 @@ Two scripts build the blind rating test of ADR 0005 and a third scores it. Every
    settings (729 combinations of `favourite_channel_boost` 0/0.05/0.1, `source_boost`
    0/0.03/0.06, `neighbours` 1/5/20, `recency_half_life` 100/250/1000, `request_fit`
    0.3/0.4/0.5, `search_fit` 0.2/0.4/0.6). Variety limits are those of the server: a
-   top 5 is the first 5 `rank` returns. It prints Finds per Request with the settings it
+   top 5 is the first 5 `rank` returns. Settings only some Requests' inputs use
+   (`near_duplicate_similarity`, `related_similarity`, `search_place_boost`,
+   `popular_boost`, `popular_views`, `searches_in_top`) stay at the server's values and
+   the report says so: a held-out Request may be the only one using them, so tuning them
+   on the others would mean nothing. It prints Finds per Request with the settings it
    was tested with, the total, the verdict and the settings tuned on all Requests. PASS
    takes at least 5 more Finds than YouTube's order over the 30 held-out picks.
    **Limit:** the set holds only YouTube's top 5, the ranking's picks at collection and a

@@ -1454,6 +1454,43 @@ def offline_gatherer(
     )
 
 
+MAX_AGE_DAYS = 36_500
+"""suggest_videos' largest `max_age_days` (a century): larger ones overflow dates."""
+REQUEST_MAX_LENGTH = 200
+"""suggest_videos' longest `request`, in characters."""
+SEARCH_MAX_LENGTH = 100
+"""suggest_videos' longest search, in characters."""
+
+
+def suggest_request(
+    text: str | None,
+    searches: Sequence[str],
+    familiarity: Familiarity,
+    max_age_days: int | None,
+    popular: bool,
+) -> Request | None:
+    """The Request for gathering from suggest_videos' inputs (already validated): text and
+    searches stripped, blank ones dropped, repeated searches given once; None when nothing
+    is asked for."""
+    text = (text or "").strip() or None
+    queries = list(dict.fromkeys(q.strip() for q in searches if q.strip()))
+    if (
+        text is None
+        and not queries
+        and familiarity == USUAL
+        and max_age_days is None
+        and not popular
+    ):
+        return None
+    return Request(
+        text,
+        searches=tuple(Search(q) for q in queries),
+        familiarity=familiarity,
+        max_age_days=max_age_days,
+        popular=popular,
+    )
+
+
 def _add_suggest_videos(
     mcp: FastMCP, settings: SuggestSettings, gather: Gather, *, store: Store, clock: Clock
 ) -> None:
@@ -1489,7 +1526,7 @@ def _add_suggest_videos(
                     "Without searches, adds one YouTube search for it (100 Data API quota "
                     "units); leave out when the user just wants something good."
                 ),
-                max_length=200,
+                max_length=REQUEST_MAX_LENGTH,
             ),
         ] = None,
         max_minutes: Annotated[
@@ -1503,7 +1540,7 @@ def _add_suggest_videos(
             ),
         ] = None,
         searches: Annotated[
-            list[Annotated[str, Field(max_length=100)]] | None,
+            list[Annotated[str, Field(max_length=SEARCH_MAX_LENGTH)]] | None,
             Field(
                 description=(
                     "Short YouTube queries made from the request, used instead of it for "
@@ -1524,29 +1561,15 @@ def _add_suggest_videos(
                     "date are left out too."
                 ),
                 ge=1,
+                le=MAX_AGE_DAYS,
             ),
         ] = None,
         popular: Annotated[
             bool, Field(description="Prefer much-viewed videos (log-scaled view count).")
         ] = False,
     ) -> SuggestionList:
-        text = (request or "").strip() or None
-        queries = list(dict.fromkeys(q.strip() for q in searches or [] if q.strip()))
-        asked = (
-            None
-            if text is None
-            and not queries
-            and familiarity == USUAL
-            and max_age_days is None
-            and not popular
-            else Request(
-                text,
-                searches=tuple(Search(q) for q in queries),
-                familiarity=familiarity,
-                max_age_days=max_age_days,
-                popular=popular,
-            )
-        )
+        asked = suggest_request(request, searches or [], familiarity, max_age_days, popular)
+        text = None if asked is None else asked.text
         gathered = gather(asked, max_minutes)
         notices, left_out = gathered.notices, gathered.left_out
         ranked = rank(

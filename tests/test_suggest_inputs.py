@@ -16,6 +16,7 @@ from tests.fakes import FakeClock, FakeDataApi, FakeEmbedder, FakeSession, entry
 from tests.test_suggest_videos import Hang, SlowUpNext, cand, feed, ids, suggest, watched
 from youtube_mcp.data_api import DataApiError, QuotaExceeded, VideoDetails
 from youtube_mcp.embedder import EmbedderUnavailable
+from youtube_mcp.server import MAX_AGE_DAYS
 from youtube_mcp.store import Store
 from youtube_mcp.suggest import SuggestSettings
 
@@ -96,6 +97,17 @@ async def test_more_than_three_searches_is_an_error_before_any_quota_is_spent(
     async with Client(make_server(api, suggest=ON)) as c:
         with pytest.raises(ToolError):
             await suggest(c, searches=["one", "two", "three", "four"])
+
+    assert api.searches == [] and api.calls == []
+
+
+async def test_a_maximum_age_past_a_century_is_an_error_before_any_quota_is_spent(
+    make_server: MakeServer, session: FakeSession
+):
+    api = feed(session, cand("home0000001", "Home"))
+    async with Client(make_server(api, suggest=ON)) as c:
+        with pytest.raises(ToolError):
+            await suggest(c, searches=["pottery"], max_age_days=MAX_AGE_DAYS + 1)
 
     assert api.searches == [] and api.calls == []
 
@@ -459,7 +471,15 @@ async def test_a_reserved_search_pick_holds_past_a_channel_full_of_other_reserve
 
     assert {i[:5] for i in ids(found)[:3]} == {"srch0", "srch1", "srch2"}
     assert [i["channel"] for i in found["items"]].count("Crafts") == 3
-    assert sum("per-channel limit" in i["reason"] for i in found["items"]) == 1
+    reasons = [i["reason"] for i in found["items"]]
+    assert sum("per-channel limit" in r for r in reasons) == 1
+    assert (
+        sum(
+            r.endswith("added past the per-channel limit so each search is represented")
+            for r in reasons
+        )
+        == 1
+    )
 
 
 class HangingSearch(FakeDataApi):

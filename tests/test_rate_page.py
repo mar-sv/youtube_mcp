@@ -27,11 +27,30 @@ from scripts.rating_set import (
     write_set,
 )
 from tests.fakes import video
-from youtube_mcp.suggest import HOME_FEED, YOUTUBE_SEARCH, Candidate, up_next_source
+from youtube_mcp.suggest import (
+    ADJACENT,
+    HOME_FEED,
+    YOUTUBE_SEARCH,
+    Candidate,
+    Search,
+    search_source,
+    up_next_source,
+)
 
 SEED_TITLE = "Seed video zebra"
-SOURCE_WORDS = ["home feed", "Up next", "YouTube search", "zebra", "places", "baseline"]
-"""Nothing about where a Candidate came from may reach the rater."""
+SOURCE_WORDS = [
+    "home feed",
+    "Up next",
+    "YouTube search",
+    "zebra",
+    "places",
+    "baseline",
+    "adjacent",
+    "familiarity",
+    "max_",
+]
+"""Nothing about where a Candidate came from, nor the inputs given beside a Request's
+words (r1's search is about zebras), may reach the rater."""
 
 
 def make_set(folder: Path) -> RatingSet:
@@ -45,8 +64,16 @@ def make_set(folder: Path) -> RatingSet:
             "r1",
             "fluffy pancakes",
             np.ones(4, np.float32),
-            [cand(n, {YOUTUBE_SEARCH: n, up_next_source(SEED_TITLE): 1}) for n in range(1, 6)],
+            [
+                cand(n, {search_source("zebra stack"): n, up_next_source(SEED_TITLE): 1})
+                for n in range(1, 6)
+            ],
             baseline=[f"vid{n:08d}" for n in range(1, 6)],
+            searches=(Search("zebra stack", np.ones(4, np.float32)),),
+            familiarity=ADJACENT,
+            max_age_days=7,
+            popular=True,
+            max_minutes=20,
         ),
         SetRequest(
             "r2",
@@ -54,6 +81,7 @@ def make_set(folder: Path) -> RatingSet:
             None,
             [cand(n, {HOME_FEED: n - 6}) for n in range(6, 11)],
             baseline=[f"vid{n:08d}" for n in range(6, 11)],
+            familiarity=ADJACENT,
         ),
     ]
     found = RatingSet(datetime(2026, 1, 1, tzinfo=UTC), "fake-embedder", requests)
