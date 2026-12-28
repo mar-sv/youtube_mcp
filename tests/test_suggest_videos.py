@@ -25,6 +25,7 @@ from tests.fakes import (
 from youtube_mcp.data_api import VideoDetails
 from youtube_mcp.embedder import EmbedderUnavailable
 from youtube_mcp.session import HistoryEntry, UpNextEntry
+from youtube_mcp.store import Store
 from youtube_mcp.suggest import SuggestSettings
 
 ON = SuggestSettings()
@@ -663,3 +664,21 @@ CREATE TABLE watch_history (
 CREATE TABLE marks (name TEXT PRIMARY KEY);
 """
 """Part of the Store schema before the Suggestion log (the rest is created on open)."""
+
+
+class UnloggableStore(Store):
+    """A Store whose Suggestion log can't be written, e.g. a full disk."""
+
+    def log_suggestions(self, *args: object, **kwargs: object) -> None:
+        raise sqlite3.OperationalError("database or disk is full")
+
+
+async def test_suggestions_come_back_even_when_they_cant_be_logged(
+    make_server: MakeServer, session: FakeSession
+):
+    api = feed(session, cand("home0000001", "Home"))
+    async with Client(make_server(api, suggest=ON, store=UnloggableStore)) as c:
+        found = await suggest(c)
+
+    assert ids(found) == ["home0000001"]
+    assert "not logged" in found["notice"]

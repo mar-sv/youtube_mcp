@@ -1239,8 +1239,15 @@ def _add_suggest_videos(
                 )
         candidates = [Candidate(d, places[d.id], v) for d, v in zip(videos, vectors, strict=True)]
         ranked = rank(candidates, current, settings)
-        # Every returned Suggestion, shown or not; request: None when none was given.
-        store.log_suggestions([r.candidate.video.id for r in ranked], None, clock())
+        try:
+            # Every returned Suggestion, shown or not; request: None when none was given.
+            store.log_suggestions([r.candidate.video.id for r in ranked], None, clock())
+        except Exception:
+            log.exception("Logging the Suggestions failed")
+            notices.append(
+                "These Suggestions were not logged (see the server log), so videos offered "
+                "repeatedly may not rest."
+            )
         counts = [f"{n} {what}" for what, n in left_out.items() if n]
         return SuggestionList(
             items=[
