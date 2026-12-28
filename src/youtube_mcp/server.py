@@ -1271,8 +1271,8 @@ def _add_suggest_videos(
         fit = None if request is None else Request(request, request_vector)
         ranked = rank(candidates, current, settings, fit)
         try:
-            # Every returned Suggestion, shown or not; request: None when none was given.
-            store.log_suggestions([r.candidate.video.id for r in ranked], None, clock())
+            # Every returned Suggestion, shown or not, with its Request (None without one).
+            store.log_suggestions([r.candidate.video.id for r in ranked], request, clock())
         except Exception:
             log.exception("Logging the Suggestions failed")
             notices.append(

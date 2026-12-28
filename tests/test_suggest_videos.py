@@ -5,6 +5,7 @@ limits."""
 import sqlite3
 import threading
 from collections.abc import Callable, Iterable, Iterator, Sequence
+from datetime import timedelta
 from pathlib import Path
 
 import numpy as np
@@ -867,3 +868,43 @@ async def test_without_the_embedder_searched_candidates_come_first_in_youtubes_o
 
     assert ids(found) == ["srch0000002", "srch0000001", "home0000001"]
     assert "could not be loaded" in found["notice"]
+
+
+async def test_suggestions_are_logged_with_their_request(
+    make_server: MakeServer, session: FakeSession, tmp_path: Path, clock: FakeClock
+):
+    api = feed(session, cand("home0000001", "Home"))
+    api.results = {"cosy cabin builds": ["srch0000001"]}
+    api.videos["srch0000001"] = video("srch0000001", "Building a cabin")
+    async with Client(make_server(api, suggest=ON)) as c:
+        with_request = ids(await suggest(c, request="  cosy cabin builds "))
+        clock.advance(minutes=1)
+        without = ids(await suggest(c, request=" "))
+
+    log = Store(tmp_path / "youtube_mcp.db").logged_suggestions(["home0000001", "srch0000001"])
+    assert [(s.video_id, s.request, s.place) for s in log] == [
+        *((v, "cosy cabin builds", n) for n, v in enumerate(with_request)),
+        *((v, None, n) for n, v in enumerate(without)),
+    ]
+    assert {s.offered_at for s in log} == {clock.now - timedelta(minutes=1), clock.now}
+
+
+async def test_offers_count_across_requests_and_a_resting_video_leaves_search_results(
+    make_server: MakeServer, session: FakeSession
+):
+    api = feed(session, cand("both0000001", "Cabin build"), cand("home0000001", "Home"))
+    api.results = {
+        "cosy cabin builds": ["both0000001", "srch0000001"],
+        "log cabins": ["both0000001"],
+    }
+    api.videos["srch0000001"] = video("srch0000001", "Building a cabin")
+    async with Client(make_server(api, suggest=ON)) as c:
+        await suggest(c, request="cosy cabin builds")
+        await suggest(c, request="log cabins")
+        await suggest(c)
+        session.home = [entry("home0000002", "Fresh")]  # now only the search lists it
+        api.videos["home0000002"] = video("home0000002")
+        found = await suggest(c, request="log cabins")
+
+    assert ids(found) == ["home0000002"]
+    assert "1 resting after 3 offers" in found["hint"]
