@@ -1,6 +1,6 @@
 # youtube_mcp
 
-Local MCP server (stdio) that gives Claude your YouTube taste data and public video details,
+MCP server (stdio by default, or Streamable HTTP for remote clients) that gives Claude your YouTube taste data and public video details,
 so it can suggest what to watch next. All data stays on your machine; the Store is a SQLite
 file at `~/.youtube_mcp/youtube_mcp.db`.
 
