@@ -46,9 +46,10 @@ def make_server(
         embedder_: Embedder = embedder,
         runner: Runner = run_now,
         suggest: SuggestSettings | None = None,
+        store: Callable[[Path], Store] = Store,
     ) -> FastMCP:
         return create_server(
-            store=Store(tmp_path / "youtube_mcp.db"),
+            store=store(tmp_path / "youtube_mcp.db"),
             session=session_,
             data_api=data_api or FakeDataApi(),
             clock=clock_,

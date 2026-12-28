@@ -83,6 +83,17 @@ CREATE TABLE IF NOT EXISTS unavailable_videos (
 CREATE TABLE IF NOT EXISTS marks (
     name TEXT PRIMARY KEY
 );
+-- Every Suggestion suggest_videos returned, shown to the user or not (ADR 0005).
+-- request: the Request it answered, NULL without one. place: 0 is the top of the list.
+-- offered_at: when it was returned, ISO date and time.
+CREATE TABLE IF NOT EXISTS suggestion_log (
+    seq INTEGER PRIMARY KEY,
+    video_id TEXT NOT NULL,
+    request TEXT,
+    place INTEGER NOT NULL,
+    offered_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS suggestion_log_video ON suggestion_log (video_id);
 """
 
 _BACKFILLED = "watch_history_backfilled"
@@ -101,6 +112,17 @@ class StoredWatch(NamedTuple):
     seq: int
     """Recency rank: higher is newer."""
     watched_on: date | None
+
+
+class LoggedSuggestion(NamedTuple):
+    """One Suggestion as returned by one suggest_videos call."""
+
+    video_id: str
+    request: str | None
+    """The Request it answered; None without one."""
+    place: int
+    """0 is the top of the list."""
+    offered_at: datetime
 
 
 class Watched(BaseModel):
@@ -236,6 +258,32 @@ class Store:
                 "INSERT OR REPLACE INTO video_details (id, details, fetched_at) VALUES (?, ?, ?)",
                 [(v.id, v.model_dump_json(), fetched_at.isoformat()) for v in videos],
             )
+
+    def log_suggestions(
+        self, video_ids: Sequence[str], request: str | None, offered_at: datetime
+    ) -> None:
+        """Log the Suggestions one call returned, top first, for `request` (None without
+        one)."""
+        with self._lock, self._db:
+            self._db.executemany(
+                "INSERT INTO suggestion_log (video_id, request, place, offered_at) "
+                "VALUES (?, ?, ?, ?)",
+                [(v, request, n, offered_at.isoformat()) for n, v in enumerate(video_ids)],
+            )
+
+    def logged_suggestions(self, video_ids: Iterable[str]) -> list[LoggedSuggestion]:
+        """Every logged Suggestion of `video_ids`, oldest first."""
+        ids = list(video_ids)
+        if not ids:
+            return []
+        marks = ",".join("?" * len(ids))
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT video_id, request, place, offered_at FROM suggestion_log "
+                f"WHERE video_id IN ({marks}) ORDER BY seq",
+                ids,
+            ).fetchall()
+        return [LoggedSuggestion(v, r, p, datetime.fromisoformat(at)) for v, r, p, at in rows]
 
     def stored_watch(self, video_id: str) -> StoredWatch | None:
         """Recency rank and Watch day of a stored Watch history entry, or None."""

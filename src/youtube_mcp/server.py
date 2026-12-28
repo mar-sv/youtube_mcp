@@ -53,6 +53,7 @@ from youtube_mcp.suggest import (
     Taste,
     build_taste,
     rank,
+    resting,
     up_next_source,
     watched_most_of,
 )
@@ -943,6 +944,8 @@ def create_server(
                 taste=lambda: current_taste(suggest),
                 embedder_unavailable=lambda: unavailable,
             ),
+            store=store,
+            clock=clock,
         )
 
     runner(update_themes)
@@ -1058,7 +1061,9 @@ Seen videos and Shorts are left out; with max_minutes, so are longer videos and 
 unknown length. With a request, Candidates that fit it come first, ordered by taste; the
 rest only fill the list. Pass the user's request in their words, but keep nuances out of
 it. The list is varied: at most {per_channel} per channel, at most {per_theme} per Theme
-(no Theme limit with a request), and {new_slots} slots for channels never watched.
+(no Theme limit with a request), and {new_slots} slots for channels never watched. A video
+offered {rest_after} times without being watched rests for {rest_days} days: this is not a
+dislike, and its channel and similar videos are unaffected.
 
 Show the user about 5 of them, picking yourself and applying any nuances they asked for
 (e.g. "no race recaps", "something recent") from titles, descriptions and publish dates;
@@ -1203,6 +1208,11 @@ def candidate_gatherer(
         left_out["Seen or liked"] = len(known)
         ids = [i for i in places if i not in known and i not in linked_shorts]
         left_out["Shorts"] = sum(i not in known for i in linked_shorts)
+        rested = resting(
+            ((s.video_id, s.offered_at) for s in store.logged_suggestions(ids)), start, settings
+        )
+        ids = [i for i in ids if i not in rested]
+        left_out[f"resting after {settings.rest_after_offers} offers"] = len(rested)
         details: dict[str, VideoDetails] = {}
         if ids:
             fetching = started(lambda: get_details(ids))
@@ -1299,7 +1309,9 @@ def offline_gatherer(
     )
 
 
-def _add_suggest_videos(mcp: FastMCP, settings: SuggestSettings, gather: Gather) -> None:
+def _add_suggest_videos(
+    mcp: FastMCP, settings: SuggestSettings, gather: Gather, *, store: Store, clock: Clock
+) -> None:
     """Register suggest_videos: gather Candidates (I/O), then `suggest.rank` (pure)."""
 
     @mcp.tool(
@@ -1309,6 +1321,8 @@ def _add_suggest_videos(mcp: FastMCP, settings: SuggestSettings, gather: Gather)
             per_channel=settings.per_channel,
             per_theme=settings.per_theme,
             new_slots=settings.new_channel_slots,
+            rest_after=settings.rest_after_offers,
+            rest_days=f"{settings.rest_days:g}",
             seconds=f"{settings.time_limit_seconds:g}",
         ),
         annotations=ToolAnnotations(
@@ -1345,6 +1359,15 @@ def _add_suggest_videos(mcp: FastMCP, settings: SuggestSettings, gather: Gather)
         request = (request or "").strip() or None
         candidates, fit, current, left_out, notices = gather(request, max_minutes)
         ranked = rank(candidates, current, settings, fit)
+        try:
+            # Every returned Suggestion, shown or not, with its Request (None without one).
+            store.log_suggestions([r.candidate.video.id for r in ranked], request, clock())
+        except Exception:
+            log.exception("Logging the Suggestions failed")
+            notices.append(
+                "These Suggestions were not logged (see the server log), so videos offered "
+                "repeatedly may not rest."
+            )
         counts = [f"{n} {what}" for what, n in left_out.items() if n]
         return SuggestionList(
             items=[

@@ -109,6 +109,9 @@ def test_each_request_gets_about_20_candidates_with_sources_details_and_vectors(
     assert first.vector is not None and np.array_equal(first.vector, expected)
     assert with_request.vector is not None
     assert np.array_equal(with_request.vector, FakeEmbedder().embed([REQUEST])[0])
+    # Collecting is not offering: no Suggestion is logged, so nothing rests.
+    every = [c.video.id for r in found.requests for c in r.candidates]
+    assert frozen_store(world.out).logged_suggestions(every) == []
 
 
 def test_candidates_keep_every_source_that_listed_them(world: World):
