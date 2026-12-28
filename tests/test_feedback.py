@@ -10,11 +10,11 @@ from fastmcp import Client
 from fastmcp.exceptions import ToolError
 
 from tests.conftest import MakeServer
-from tests.fakes import FakeClock, FakeEmbedder, FakeSession, entry
-from tests.test_suggest_videos import cand, feed, ids, suggest, watched
+from tests.fakes import FakeClock, FakeEmbedder, FakeSession, entry, video
+from tests.test_suggest_videos import Hang, SlowEmbedder, cand, feed, ids, suggest, watched
 from youtube_mcp.embedder import EmbedderUnavailable
 from youtube_mcp.store import Store
-from youtube_mcp.suggest import SuggestSettings
+from youtube_mcp.suggest import Candidate, GivenFeedback, SuggestSettings
 
 ON = SuggestSettings()
 
@@ -402,3 +402,122 @@ async def test_feedback_is_kept_with_when_it_was_given_and_undone(
         (start, None),
         (start + timedelta(days=1), clock.now),
     ]
+
+
+class UnwritableFeedbackVectors(Store):
+    """A Store that can't store Feedback vectors, e.g. a full disk."""
+
+    def set_feedback_vector(self, *args: object, **kwargs: object) -> None:
+        raise sqlite3.OperationalError("database or disk is full")
+
+
+async def test_feedback_embedded_later_applies_even_when_its_vector_cant_be_stored(
+    make_server: MakeServer, session: FakeSession, embedder: FakeEmbedder
+):
+    two_subjects(session)
+    api = feed(
+        session,
+        cand("runs0000001", "Ultra marathon in the mountains"),
+        cand("bake0000001", "Bagels at home"),
+    )
+    async with Client(make_server(api, suggest=ON, store=UnwritableFeedbackVectors)) as c:
+        await c.call_tool("refresh", {})
+        embedder.error = EmbedderUnavailable("The embedding model could not be loaded.")
+        await give(c, "subject", "trail running")
+        embedder.error = None
+        found = await suggest(c)
+
+    assert ids(found) == ["bake0000001", "runs0000001"]
+    assert found["notice"] is None or "embedding" not in found["notice"]
+
+
+async def test_feedback_on_an_unknown_video_hides_it_but_affects_no_similar_ones(
+    make_server: MakeServer, session: FakeSession
+):
+    api = feed(session, cand("home0000001", "Desk"))
+    async with Client(make_server(api, suggest=ON)) as c:
+        saved = await give(c, "video", "gone0000001")
+
+    assert saved["feedback"]["label"] == "gone0000001"
+    assert "Similar videos are unaffected" in saved["notice"]
+
+
+async def test_feedback_on_video_ids_is_case_sensitive(
+    make_server: MakeServer, session: FakeSession
+):
+    api = feed(session, cand("home0000001", "Desk"), cand("HOME0000001", "Other"))
+    async with Client(make_server(api, suggest=ON)) as c:
+        await give(c, "video", "home0000001")
+        found = await suggest(c)
+        with pytest.raises(ToolError, match="No video Feedback"):
+            await undo(c, kind="video", target="HOME0000001")
+
+    assert ids(found) == ["HOME0000001"]
+
+
+@pytest.mark.parametrize("target", ["", "   "])
+async def test_an_empty_target_is_refused(make_server: MakeServer, target: str):
+    async with Client(make_server(suggest=ON)) as c:
+        with pytest.raises(ToolError, match="target is empty"):
+            await give(c, "subject", target)
+        given = (await c.call_tool("undo_feedback", {}, raise_on_error=False)).is_error
+
+    assert given  # nothing was saved to undo
+
+
+async def test_feedback_left_unembedded_when_embedding_is_too_slow_stays_so(
+    make_server: MakeServer, session: FakeSession, clock: FakeClock, tmp_path: Path
+):
+    hang = Hang(clock, 31)
+    slow = SlowEmbedder(hang)
+    two_subjects(session)
+    api = feed(session, cand("runs0000001", "Ultra marathon"), cand("bake0000001", "Bagels"))
+    try:
+        async with Client(make_server(api, embedder_=slow, suggest=ON)) as c:
+            await c.call_tool("refresh", {})
+            slow.error = EmbedderUnavailable("The embedding model could not be loaded.")
+            await give(c, "subject", "trail running")
+            slow.error = None
+            hang.armed = True
+            found = await suggest(c)
+    finally:
+        hang.release.set()
+
+    assert "embedding the Candidates took too long" in found["notice"]
+    assert "Feedback on similar videos and subjects isn't applied" in found["notice"]
+    (stored,) = Store(tmp_path / "youtube_mcp.db").feedback()
+    assert stored.vector is None and stored.model is None
+
+
+async def test_scripts_get_the_feedback_in_effect_at_a_past_time_and_its_hard_blocks(
+    make_server: MakeServer, session: FakeSession, clock: FakeClock, tmp_path: Path
+):
+    api = feed(session, cand("home0000001", "Desk", "Loud"))
+    async with Client(make_server(api, suggest=ON)) as c:
+        await give(c, "video", "home0000001")
+        clock.advance(days=1)
+        await give(c, "channel", "Loud")
+        clock.advance(days=1)
+        await undo(c, kind="video", target="home0000001")
+
+    store = Store(tmp_path / "youtube_mcp.db")
+    day = timedelta(days=1)
+    first, second, now = clock.now - 2 * day, clock.now - day, clock.now
+    in_effect = {
+        at: [(f.kind, f.target) for f in store.feedback_in_effect(at)]
+        for at in (first - day, first, second, now)
+    }
+    assert in_effect == {
+        first - day: [],
+        first: [("video", "home0000001")],
+        second: [("video", "home0000001"), ("channel", "Loud")],
+        now: [("channel", "Loud")],
+    }
+    candidates = [
+        Candidate(video("home0000001", channel="Quiet"), {"home feed": 0}),
+        Candidate(video("home0000002", channel="LOUD"), {"home feed": 1}),
+        Candidate(video("home0000003", channel="Quiet"), {"home feed": 2}),
+    ]
+    kept, left_out = GivenFeedback(store.feedback_in_effect(second)).hide(candidates)
+    assert [k.video.id for k in kept] == ["home0000003"]
+    assert sum(left_out.values()) == 2

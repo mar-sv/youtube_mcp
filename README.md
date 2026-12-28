@@ -131,8 +131,8 @@ Two scripts build the blind rating test of ADR 0005. Everything they write stays
    them; a line with just `-` means no Request; blank lines and `#` lines are ignored.
 2. Collect: `uv run python -m scripts.collect_rating_set`. For each Request it gathers
    Candidates exactly as `suggest_videos` does (home feed, Up next, one YouTube search per
-   Request: 100 quota units each; Seen and Liked videos, Shorts and resting videos left
-   out) and keeps about 20: YouTube's own top 5 (home feed without a Request, search with
+   Request: 100 quota units each; Seen and Liked videos, Shorts, resting videos and those
+   hidden by Feedback left out) and keeps about 20: YouTube's own top 5 (home feed without a Request, search with
    one), the current ranking's picks, then random others. It stores their details,
    sources and vectors in `set.json`, and a frozen copy of the Store as
    `store-<token>.db`, named in `set.json`. The live Store is only read, through a
