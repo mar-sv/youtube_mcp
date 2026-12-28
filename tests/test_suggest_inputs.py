@@ -459,7 +459,15 @@ async def test_a_reserved_search_pick_holds_past_a_channel_full_of_other_reserve
 
     assert {i[:5] for i in ids(found)[:3]} == {"srch0", "srch1", "srch2"}
     assert [i["channel"] for i in found["items"]].count("Crafts") == 3
-    assert sum("per-channel limit" in i["reason"] for i in found["items"]) == 1
+    reasons = [i["reason"] for i in found["items"]]
+    assert sum("per-channel limit" in r for r in reasons) == 1
+    assert (
+        sum(
+            r.endswith("added past the per-channel limit so each search is represented")
+            for r in reasons
+        )
+        == 1
+    )
 
 
 class HangingSearch(FakeDataApi):

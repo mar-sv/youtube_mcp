@@ -745,6 +745,10 @@ def _feedback_effects(
     return boost - penalty, said
 
 
+_RESERVED = " (reserved)"
+"""Marks the limit a reserved Candidate (`_reserved`) went over in `_pick`."""
+
+
 def _pick(
     candidates: Sequence[Candidate],
     order: list[int],
@@ -753,7 +757,8 @@ def _pick(
     settings: SuggestSettings,
     reserved: Sequence[int] = (),
 ) -> list[tuple[int, str | None]]:
-    """(index, limit it went over or None) of the picked Candidates, in `order`.
+    """(index, limit it went over or None) of the picked Candidates, in `order`; a
+    reserved Candidate's limit ends in `_RESERVED`.
 
     The `reserved` Candidates first (past the limits if need be), then up to
     `new_channel_slots` of the best never-watched-channel Candidates, then the best of the
@@ -778,7 +783,8 @@ def _pick(
             per_theme[theme] += 1
 
     for i in reserved:
-        take(i, over(i, True, True))
+        limit = over(i, True, True)
+        take(i, None if limit is None else limit + _RESERVED)
     new_taken = 0
     for i in order:
         if new_taken >= min(settings.new_channel_slots, settings.count):
@@ -821,7 +827,10 @@ def _reason(
         parts.append("a channel you have never watched")
     sources = ", ".join(f"{name} #{place + 1}" for name, place in candidate.places.items())
     parts.append(f"listed in {sources}")
-    if went_over:
+    if went_over and went_over.endswith(_RESERVED):
+        limit = went_over.removesuffix(_RESERVED)
+        parts.append(f"added past the per-{limit} limit so each search is represented")
+    elif went_over:
         parts.append(f"added past the per-{went_over} limit to fill the list")
     return "; ".join(parts)
 
