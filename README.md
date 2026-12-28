@@ -156,7 +156,12 @@ Two scripts build the blind rating test of ADR 0005 and a third scores it. Every
 4. Replay: `uv run python -m scripts.replay`. Offline and without quota, it reruns the
    server's ranking (`suggest.rank`, with the Taste of the frozen Store) on each Request's
    Candidates and counts Finds (would watch, didn't know) in its top 5, against YouTube's
-   top 5 (home feed without a Request, search with one). For each Request the settings are
+   top 5 (home feed without a Request, search with one). The Feedback in effect when the
+   set was collected applies as in the server (hidden videos and channels left out, the
+   rest moving similar Candidates, with the server's `feedback_*` settings, not tuned);
+   Feedback that has no stored vector can't be embedded offline and is reported as not
+   applied. It refuses a set whose frozen Store is missing or holds no vectors of the
+   set's model, rather than falling back to YouTube's order. For each Request the settings are
    tuned on the other Requests only, then tested on it: the most Finds over those, then
    the fewest unrated picks, then the earliest in a fixed grid that starts at the server's
    settings (729 combinations of `favourite_channel_boost` 0/0.05/0.1, `source_boost`
@@ -169,7 +174,10 @@ Two scripts build the blind rating test of ADR 0005 and a third scores it. Every
    random sample, so other settings are scored only within that pool. Candidates in a
    top 5 without a Rating are listed (as items of the rating page), never counted as
    Finds or misses: the verdict is PASS or FAIL only if it holds however they are rated,
-   else UNDECIDED. Same set, same result. It prints no Request or title unless you pass
+   else UNDECIDED. **One rating session is weak evidence:** it can stop a bad ranking, not
+   prove a good one. The settings tuned on all Requests are 729 combinations fitted to
+   about 30 picks, so they mostly fit noise: not a recommendation to adopt. Same set,
+   same result. It prints no Request or title unless you pass
    `--show-text`. Exit status 0 only on PASS.
 
 From your phone or laptop when the scripts run on another machine (e.g. the VM), use an

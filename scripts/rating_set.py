@@ -162,8 +162,12 @@ def write_set(folder: Path, rating_set: RatingSet) -> None:
 
 
 def frozen_store(folder: Path) -> Store:
-    """The Store as it was when the set was collected. Opening it may migrate this copy."""
-    return Store(folder / store_file(folder))
+    """The Store as it was when the set was collected. Opening it may migrate this copy.
+    Raises FileNotFoundError when it is missing, rather than opening a new, empty one."""
+    path = folder / store_file(folder)
+    if not path.is_file():
+        raise FileNotFoundError(f"{path}: the frozen Store named in {SET_FILE} is missing")
+    return Store(path)
 
 
 def store_file(folder: Path) -> str:

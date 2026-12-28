@@ -23,14 +23,16 @@ from scripts.rating_set import (
     Ratings,
     RatingSet,
     SetRequest,
+    frozen_store,
     rating_order,
     save_ratings,
     write_set,
 )
+from scripts.replay import cli
 from scripts.replay import main as replay
 from tests.fakes import FakeClock, FakeEmbedder, entry, video
 from youtube_mcp.store import Store, embedding_text
-from youtube_mcp.suggest import HOME_FEED, YOUTUBE_SEARCH, Candidate
+from youtube_mcp.suggest import CHANNEL, HOME_FEED, SUBJECT, VIDEO, YOUTUBE_SEARCH, Candidate
 
 STORE = "store-0test000.db"
 REQUESTS = [None, *(f"running zebra request {n}" for n in range(2, 7))]
@@ -113,6 +115,14 @@ class RatedSet:
                 known = find and int(c.video.id[-6:]) < (knew or {}).get(r.id, 0)
                 by_item[(r.id, c.video.id)] = Rating(find, known, WHEN)
         save_ratings(self.folder, Ratings(7, by_item, STORE))
+
+    def like_new_channels(self, given_at: datetime) -> None:
+        """Positive Feedback on each never-watched channel, in the frozen Store."""
+        store = Store(self.folder / STORE)
+        for k in range(6):
+            name = f"Newcomer {k}"
+            store.add_feedback(CHANNEL, name, True, name, None, None, None, given_at)
+        store.close()
 
     def replay(self, *args: str) -> str:
         return replay(["--set", str(self.folder), *args])
@@ -274,3 +284,87 @@ def test_ratings_of_another_set_are_refused(rated: RatedSet):
 def test_a_set_without_ratings_is_refused(rated: RatedSet):
     with pytest.raises(SystemExit, match="No Ratings"):
         rated.replay()
+
+
+def test_a_set_whose_frozen_store_is_missing_is_refused(rated: RatedSet):
+    rated.rate()
+    (rated.folder / STORE).unlink()
+
+    with pytest.raises(SystemExit, match="frozen Store"):
+        rated.replay()
+    assert not (rated.folder / STORE).exists()  # not created empty
+    with pytest.raises(FileNotFoundError, match="frozen Store"):
+        frozen_store(rated.folder)
+
+
+def test_a_frozen_store_without_vectors_for_the_sets_model_is_refused(rated: RatedSet):
+    rated.rate()
+    write_set(rated.folder, replace(rated.set, model="another-model"))
+
+    with pytest.raises(SystemExit, match="another-model"):
+        rated.replay()
+
+
+def test_the_exit_status_is_0_only_on_pass(rated: RatedSet):
+    rated.rate()
+    with pytest.raises(SystemExit) as passed:
+        cli(["--set", str(rated.folder)])
+    assert passed.value.code == 0
+
+    rated.finds = dict.fromkeys(rated.finds, FAVOURITE)
+    rated.rate()
+    with pytest.raises(SystemExit) as failed:
+        cli(["--set", str(rated.folder)])
+    assert failed.value.code == 1
+
+
+def test_it_says_how_little_one_rating_session_proves(
+    rated: RatedSet, capsys: pytest.CaptureFixture[str]
+):
+    rated.rate()
+
+    out = run(rated, capsys)[1]
+
+    assert "weak evidence" in out
+    assert "can stop a bad ranking, not prove a good one" in out
+    (line,) = [line for line in out.splitlines() if line.startswith("Settings chosen")]
+    assert "not a recommendation" in line
+
+
+def test_feedback_in_the_frozen_store_ranks_as_the_server_would(
+    rated: RatedSet, capsys: pytest.CaptureFixture[str]
+):
+    rated.finds = dict.fromkeys(rated.finds, FAVOURITE)
+    rated.rate()
+    # Feedback given after the set was collected doesn't count.
+    rated.like_new_channels(datetime(2026, 1, 3, tzinfo=UTC))
+    without = run(rated, capsys)[1]
+
+    rated.like_new_channels(datetime(2026, 1, 1, tzinfo=UTC))
+    with_feedback = run(rated, capsys)[1]
+
+    # The server's settings tie the liked channels with the favourite ones, and the liked
+    # come first in the set: only a bigger favourite channel boost brings back the Finds.
+    assert row(without, "r2")[4] == "server's"
+    assert row(with_feedback, "r2")[4] == "favourite_channel_boost=0.1"
+    assert "Feedback in effect when the set was collected: 6" in with_feedback
+    assert "Feedback in effect when the set was collected: 0" in without
+
+
+def test_feedback_that_cant_be_applied_offline_is_reported(
+    rated: RatedSet, capsys: pytest.CaptureFixture[str]
+):
+    rated.rate()
+    store = Store(rated.folder / STORE)
+    given = datetime(2026, 1, 1, tzinfo=UTC)
+    store.add_feedback(
+        SUBJECT, "zebra baking", False, "zebra baking", "zebra baking", None, None, given
+    )
+    store.add_feedback(VIDEO, video_id(2, NEW, 5), False, "a title", None, None, None, given)
+    store.close()
+
+    out = run(rated, capsys)[1]
+
+    assert "1 without a vector for fake-embedder: not applied" in out
+    assert "Candidates hidden by Feedback: 1" in out
+    assert "zebra" not in out
