@@ -3,12 +3,12 @@
 import logging
 import threading
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, wait
 from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
 from itertools import batched, islice
-from typing import Annotated, TypeVar
+from typing import Annotated, NamedTuple, TypeVar
 
 import numpy as np
 from fastmcp import FastMCP
@@ -438,38 +438,10 @@ def create_server(
         return None
 
     def get_details(ids: list[str]) -> dict[str, VideoDetails]:
-        """Details for `ids`, from the cache where possible, else in one Data API batch.
-
-        Details cached before publish dates were fetched are fetched again in that batch,
-        so they are refetched as videos are needed, never all at once. If that fails, the
-        cached details serve; a video gone since is recached as it was, with no publish
-        date, so it isn't asked again.
-
-        Details newly fetched for a Taste signal that change its embedding text start the
-        background job, as the job may have skipped them (no key, quota used up)."""
-        found = store.cached_videos(ids)
-        missing = [i for i in ids if i not in found]
-        undated = store.undated_videos(found)
-        if not missing and not undated:
-            return found
-        try:
-            fetched = data_api.get_videos(missing + [i for i in ids if i in undated])
-        except DataApiError as e:
-            if missing:
-                raise ToolError(str(e)) from e
-            (log.info if isinstance(e, ApiKeyMissing) else log.warning)(
-                "Fetching details again for their publish date failed: %s", e
-            )
-            return found
-        by_id = {v.id: v for v in fetched}
-        gone = [found[i].model_copy(update={"published_at": None}) for i in undated - by_id.keys()]
-        store.cache_videos([*fetched, *gone], fetched_at=clock())
-        changed = [
-            v.id
-            for v in fetched
-            if v.id not in found or embedded_details(v) != embedded_details(found[v.id])
-        ]
-        found.update(by_id)
+        """`fetch_details`; details newly fetched for a Taste signal that change its
+        embedding text start the background job, as the job may have skipped them (no key,
+        quota used up)."""
+        found, changed = fetch_details(store, data_api, clock, ids)
         if store.taste_signal_ids(changed):
             runner(update_themes)
         return found
@@ -948,18 +920,10 @@ def create_server(
         with taste_lock:
             revision = store.revision
             if taste_cache is None or taste_cache[0] != revision or taste_cache[1] is not built:
-                watched, liked = store.all_watched(), store.all_liked()
                 taste_cache = (
                     revision,
                     built,
-                    build_taste(
-                        watched,
-                        liked,
-                        store.embeddings(embedder.model),
-                        [c.channel for c in taste_profile(watched, liked, None).channels],
-                        built[2] if built else [],
-                        settings,
-                    ),
+                    taste_from_store(store, embedder.model, settings, built[2] if built else []),
                 )
             return taste_cache[2]
 
@@ -967,19 +931,82 @@ def create_server(
         _add_suggest_videos(
             mcp,
             suggest,
-            store=store,
-            session=session,
-            clock=clock,
-            embedder=embedder,
-            search=lambda query: data_api.search(query, SEARCH_MAX_RESULTS),
-            refresh_if_stale=refresh_if_stale,
-            get_details=get_details,
-            taste=lambda: current_taste(suggest),
-            embedder_unavailable=lambda: unavailable,
+            candidate_gatherer(
+                suggest,
+                store=store,
+                session=session,
+                clock=clock,
+                embedder=embedder,
+                search=lambda query: data_api.search(query, SEARCH_MAX_RESULTS),
+                refresh_if_stale=refresh_if_stale,
+                get_details=get_details,
+                taste=lambda: current_taste(suggest),
+                embedder_unavailable=lambda: unavailable,
+            ),
         )
 
     runner(update_themes)
     return mcp
+
+
+def fetch_details(
+    store: Store, data_api: DataApi, clock: Clock, ids: list[str]
+) -> tuple[dict[str, VideoDetails], list[str]]:
+    """Details for `ids`, from the cache where possible, else in one Data API batch, and
+    the ids whose fetched details are new or change their embedding text.
+
+    Details cached before publish dates were fetched are fetched again in that batch,
+    so they are refetched as videos are needed, never all at once. If that fails, the
+    cached details serve; a video gone since is recached as it was, with no publish
+    date, so it isn't asked again. Raises ToolError when details are missing and the
+    Data API fails."""
+    found = store.cached_videos(ids)
+    missing = [i for i in ids if i not in found]
+    undated = store.undated_videos(found)
+    if not missing and not undated:
+        return found, []
+    try:
+        fetched = data_api.get_videos(missing + [i for i in ids if i in undated])
+    except DataApiError as e:
+        if missing:
+            raise ToolError(str(e)) from e
+        (log.info if isinstance(e, ApiKeyMissing) else log.warning)(
+            "Fetching details again for their publish date failed: %s", e
+        )
+        return found, []
+    by_id = {v.id: v for v in fetched}
+    gone = [found[i].model_copy(update={"published_at": None}) for i in undated - by_id.keys()]
+    store.cache_videos([*fetched, *gone], fetched_at=clock())
+    changed = [
+        v.id
+        for v in fetched
+        if v.id not in found or embedded_details(v) != embedded_details(found[v.id])
+    ]
+    found.update(by_id)
+    return found, changed
+
+
+def taste_from_store(
+    store: Store,
+    model: str,
+    settings: SuggestSettings,
+    themes: Sequence[NDArray[np.float32]] | None = None,
+) -> Taste:
+    """The Taste from the stored Taste signals and their vectors for `model`. `themes` are
+    the Themes' centroids; None builds them now (seconds on a real history)."""
+    watched, liked = store.all_watched(), store.all_liked()
+    vectors = store.embeddings(model)
+    if themes is None:
+        built = themes_with_members(taste_signals(watched, liked), vectors)
+        themes = [np.mean([vectors[i] for i in ids], axis=0) for _, ids in built]
+    return build_taste(
+        watched,
+        liked,
+        vectors,
+        [c.channel for c in taste_profile(watched, liked, None).channels],
+        themes,
+        settings,
+    )
 
 
 def _require_video_id(id_or_url: str) -> str:
@@ -1038,8 +1065,24 @@ Show the user about 5 of them, picking yourself and applying any nuances they as
 mention a reason when it helps. Takes up to about {seconds} seconds."""
 
 
-def _add_suggest_videos(
-    mcp: FastMCP,
+class Gathered(NamedTuple):
+    """What gathering found for one call: the Candidates, in order of first listing, and
+    the Request with its vector, both ready for `suggest.rank`."""
+
+    candidates: list[Candidate]
+    request: Request | None
+    taste: Taste
+    left_out: Counter[str]
+    """How many Candidates were left out, by why."""
+    notices: list[str | None]
+
+
+Gather = Callable[[str | None, int | None], Gathered]
+"""Gathers the Candidates for a Request (None: no Request, else stripped and non-empty)
+and a `max_minutes`."""
+
+
+def candidate_gatherer(
     settings: SuggestSettings,
     *,
     store: Store,
@@ -1051,8 +1094,12 @@ def _add_suggest_videos(
     get_details: Callable[[list[str]], dict[str, VideoDetails]],
     taste: Callable[[], Taste],
     embedder_unavailable: Callable[[], str | None],
-) -> None:
-    """Register suggest_videos: gather Candidates (I/O), then `suggest.rank` (pure)."""
+    always_embed: bool = False,
+) -> Gather:
+    """suggest_videos' gathering of Candidates (I/O), within its time limit: sources read
+    in parallel, Seen and Liked videos, Shorts and (with `max_minutes`) longer videos left
+    out, details fetched and Candidates embedded. Embedding is skipped when it can't change
+    the ranking (no taste, no Request) unless `always_embed`."""
 
     def started(job: Callable[[], T]) -> "Future[T]":
         """`job` running in a daemon thread: one that hangs never delays the server's exit."""
@@ -1110,47 +1157,7 @@ def _add_suggest_videos(
                 skipped.append(f"{name} (failed unexpectedly; see the server log)")
         return answers, skipped
 
-    @mcp.tool(
-        description=SUGGEST_DESCRIPTION.format(
-            count=settings.count,
-            seeds=settings.up_next_seeds,
-            per_channel=settings.per_channel,
-            per_theme=settings.per_theme,
-            new_slots=settings.new_channel_slots,
-            seconds=f"{settings.time_limit_seconds:g}",
-        ),
-        annotations=ToolAnnotations(
-            title="Suggest videos",
-            read_only_hint=True,
-            destructive_hint=False,
-            idempotent_hint=False,
-            open_world_hint=True,
-        ),
-    )
-    def suggest_videos(
-        request: Annotated[
-            str | None,
-            Field(
-                description=(
-                    "What the user asks for, in their own words, e.g. 'nice running videos'. "
-                    "Adds one YouTube search (100 Data API quota units); leave out when the "
-                    "user just wants something good."
-                ),
-                max_length=200,
-            ),
-        ] = None,
-        max_minutes: Annotated[
-            int | None,
-            Field(
-                description=(
-                    "Only videos at most this many minutes long; videos of unknown length "
-                    "are left out too."
-                ),
-                ge=1,
-            ),
-        ] = None,
-    ) -> SuggestionList:
-        request = (request or "").strip() or None
+    def gather(request: str | None, max_minutes: int | None) -> Gathered:
         notices: list[str | None] = []
         if not store.watch_history_backfilled():
             # The one-time first import may take minutes: not covered by the time limit.
@@ -1233,7 +1240,7 @@ def _add_suggest_videos(
                 "being embedded)."
             )
             notices.append(f"Not ranked by taste: {why} {in_order}")
-        if videos and (current.videos or request is not None):
+        if videos and (current.videos or request is not None or always_embed):
             texts = [embedding_text(d.title, d.channel, d) for d in videos]
             if request is not None:
                 texts.append(request)  # embedded with them: its similarity decides fit
@@ -1259,6 +1266,84 @@ def _add_suggest_videos(
                 )
         candidates = [Candidate(d, places[d.id], v) for d, v in zip(videos, vectors, strict=True)]
         fit = None if request is None else Request(request, request_vector)
+        return Gathered(candidates, fit, current, left_out, notices)
+
+    return gather
+
+
+def offline_gatherer(
+    settings: SuggestSettings,
+    *,
+    store: Store,
+    session: YouTubeSession,
+    data_api: DataApi,
+    clock: Clock,
+    embedder: Embedder,
+) -> Gather:
+    """suggest_videos' gathering for scripts (the rating set), on a Store they own: the
+    same sources, exclusions and details, but no refresh of the Taste signals, Themes
+    built from the stored vectors, and every Candidate embedded. Logs no Suggestion."""
+    taste = taste_from_store(store, embedder.model, settings)
+    return candidate_gatherer(
+        settings,
+        store=store,
+        session=session,
+        clock=clock,
+        embedder=embedder,
+        search=lambda query: data_api.search(query, SEARCH_MAX_RESULTS),
+        refresh_if_stale=lambda: None,
+        get_details=lambda ids: fetch_details(store, data_api, clock, ids)[0],
+        taste=lambda: taste,
+        embedder_unavailable=lambda: None,
+        always_embed=True,
+    )
+
+
+def _add_suggest_videos(mcp: FastMCP, settings: SuggestSettings, gather: Gather) -> None:
+    """Register suggest_videos: gather Candidates (I/O), then `suggest.rank` (pure)."""
+
+    @mcp.tool(
+        description=SUGGEST_DESCRIPTION.format(
+            count=settings.count,
+            seeds=settings.up_next_seeds,
+            per_channel=settings.per_channel,
+            per_theme=settings.per_theme,
+            new_slots=settings.new_channel_slots,
+            seconds=f"{settings.time_limit_seconds:g}",
+        ),
+        annotations=ToolAnnotations(
+            title="Suggest videos",
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=False,
+            open_world_hint=True,
+        ),
+    )
+    def suggest_videos(
+        request: Annotated[
+            str | None,
+            Field(
+                description=(
+                    "What the user asks for, in their own words, e.g. 'nice running videos'. "
+                    "Adds one YouTube search (100 Data API quota units); leave out when the "
+                    "user just wants something good."
+                ),
+                max_length=200,
+            ),
+        ] = None,
+        max_minutes: Annotated[
+            int | None,
+            Field(
+                description=(
+                    "Only videos at most this many minutes long; videos of unknown length "
+                    "are left out too."
+                ),
+                ge=1,
+            ),
+        ] = None,
+    ) -> SuggestionList:
+        request = (request or "").strip() or None
+        candidates, fit, current, left_out, notices = gather(request, max_minutes)
         ranked = rank(candidates, current, settings, fit)
         counts = [f"{n} {what}" for what, n in left_out.items() if n]
         return SuggestionList(
