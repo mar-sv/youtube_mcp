@@ -156,6 +156,31 @@ SSH tunnel instead of opening the port: `ssh -L 8765:127.0.0.1:8765 user@vm`, st
 `uv run python -m scripts.rate --port 8765` there, and open `http://localhost:8765/`
 locally. On a phone, an SSH client with port forwarding (e.g. Termius) does the same.
 
+### After-launch report on Suggestions
+
+`uv run python -m scripts.suggestion_report` reports what happened to the Suggestions
+`suggest_videos` logged: counts of three groups, never a combined score, since not watching
+a Suggestion says nothing about it. Each video counts once, however often it was offered,
+in exactly one group:
+
+- **Watched**: Watch progress at least 50% on a Watch day 0-14 days after the day of one of
+  its offers. Watch days have no time of day, so a watch on the day of an offer counts as
+  after it (Seen videos are never suggested, so a watch recorded before the offer would have
+  kept it out). The Store keeps only a video's latest watch.
+- **Negative Feedback**: negative Feedback on the video or its channel, given after its
+  first offer and still in effect (undone Feedback doesn't count). A video both watched and
+  given negative Feedback counts here only: Feedback is what you said about it, a watch only
+  says it was played.
+- **Unknown**: neither, and its last offer at least 14 days ago.
+- **Still open**: neither yet, and its last offer less than 14 days ago; listed apart, with
+  the days left, and not counted in the groups above.
+
+Days are this machine's local days, as Watch days are. It prints video ids but no titles,
+channels or Requests unless you pass `--titles`; `--list` lists every group's videos, not
+just the open ones. `--now` (ISO time) fixes the report's time, `--store` the Store read.
+The Store is only read, through a read-only connection, never written or migrated, so the
+server can keep running; a Store from before suggestion logging is refused with a message.
+
 ### Known limitations
 
 - Incremental refresh stops after 20 consecutive already-stored entries. If, between two
