@@ -4,7 +4,7 @@ import logging
 import threading
 from collections.abc import Callable
 from contextlib import closing
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from itertools import batched, islice
 from typing import Annotated
 
@@ -21,11 +21,18 @@ from youtube_mcp.data_api import (
     DataApiError,
     VideoDetails,
 )
+from youtube_mcp.descriptions import SHORT_DESCRIPTION, short_description
 from youtube_mcp.embedder import Embedder, EmbedderUnavailable, Runner
 from youtube_mcp.semantic import VectorIndex
 from youtube_mcp.session import HistoryEntry, SessionExpired, SessionUnavailable, YouTubeSession
 from youtube_mcp.shorts import is_short
-from youtube_mcp.store import BARELY_WATCHED_PERCENT, Store, StoredWatch, Watched
+from youtube_mcp.store import (
+    BARELY_WATCHED_PERCENT,
+    Store,
+    StoredWatch,
+    Watched,
+    embedded_details,
+)
 from youtube_mcp.taste import TasteProfile, taste_profile
 from youtube_mcp.themes import Theme
 from youtube_mcp.video_ids import parse_video_id
@@ -66,6 +73,28 @@ class VideoItem(BaseModel):
     channel: str
     duration_seconds: int | None = Field(description="None when unknown, e.g. live streams.")
     url: str
+    published_on: date | None = Field(
+        description="The day the video was published (UTC); null if unknown."
+    )
+    description: str = Field(
+        description=(
+            f"The start of its description, without links or sponsor text (at most "
+            f"{SHORT_DESCRIPTION} characters); empty if it has none. Call get_video for all."
+        )
+    )
+
+    @classmethod
+    def of(cls, details: VideoDetails) -> "VideoItem":
+        published = details.published_at
+        return cls(
+            id=details.id,
+            title=details.title,
+            channel=details.channel,
+            duration_seconds=details.duration_seconds,
+            url=details.url,
+            published_on=published.astimezone(UTC).date() if published else None,
+            description=short_description(details.description),
+        )
 
 
 class VideoList(BaseModel):
@@ -363,19 +392,36 @@ def create_server(
     def get_details(ids: list[str]) -> dict[str, VideoDetails]:
         """Details for `ids`, from the cache where possible, else in one Data API batch.
 
-        Details newly fetched for a Taste signal change its embedding text, so they start
-        the background job, as the job may have skipped them (no key, quota used up)."""
+        Details cached before publish dates were fetched are fetched again in that batch,
+        so they are refetched as videos are needed, never all at once. If that fails, the
+        cached details serve; a video gone since is recached as it was, with no publish
+        date, so it isn't asked again.
+
+        Details newly fetched for a Taste signal that change its embedding text start the
+        background job, as the job may have skipped them (no key, quota used up)."""
         found = store.cached_videos(ids)
         missing = [i for i in ids if i not in found]
-        if missing:
-            try:
-                fetched = data_api.get_videos(missing)
-            except DataApiError as e:
+        undated = store.undated_videos(found)
+        if not missing and not undated:
+            return found
+        try:
+            fetched = data_api.get_videos(missing + [i for i in ids if i in undated])
+        except DataApiError as e:
+            if missing:
                 raise ToolError(str(e)) from e
-            store.cache_videos(fetched, fetched_at=clock())
-            found.update((v.id, v) for v in fetched)
-            if store.taste_signal_ids(v.id for v in fetched):
-                runner(update_themes)
+            log.warning("Fetching details again for their publish date failed: %s", e)
+            return found
+        by_id = {v.id: v for v in fetched}
+        gone = [found[i].model_copy(update={"published_at": None}) for i in undated - by_id.keys()]
+        store.cache_videos([*fetched, *gone], fetched_at=clock())
+        changed = [
+            v.id
+            for v in fetched
+            if v.id not in found or embedded_details(v) != embedded_details(found[v.id])
+        ]
+        found.update(by_id)
+        if store.taste_signal_ids(changed):
+            runner(update_themes)
         return found
 
     @mcp.tool(
@@ -396,7 +442,8 @@ def create_server(
             ),
         ],
     ) -> VideoDetails:
-        """Get a YouTube video's title, channel, tags, topics, description, duration and URL.
+        """Get a YouTube video's title, channel, tags, topics, description, duration, publish
+        date and URL.
 
         Use it to judge what a video is about, e.g. before suggesting similar ones.
         """
@@ -453,16 +500,7 @@ def create_server(
             short_count = linked_shorts + len(left_out_shorts)
             if short_count:
                 left_out.append(f"{short_count} Shorts (pass include_shorts=true to include)")
-        items = [
-            VideoItem(
-                id=d.id,
-                title=d.title,
-                channel=d.channel,
-                duration_seconds=d.duration_seconds,
-                url=d.url,
-            )
-            for d in found
-        ]
+        items = [VideoItem.of(d) for d in found]
         hints = []
         if len(items) > limit:
             hints.append(f"Showing the first {limit} results; more exist. Raise limit for more.")
@@ -494,7 +532,8 @@ def create_server(
         include_shorts: Annotated[bool, Field(description="Also return Shorts.")] = False,
         limit: Annotated[int, Field(description="Most results to return.", ge=1, le=50)] = 10,
     ) -> VideoList:
-        """Search YouTube for videos; returns ID, title, channel, duration and URL of each.
+        """Search YouTube for videos; returns ID, title, channel, duration, URL, publish date
+        and a short description of each.
 
         Seen videos and Shorts are left out unless asked for. Each call costs 100 of the
         daily 10,000 Data API quota units, so prefer one well-chosen query over many.
@@ -527,7 +566,8 @@ def create_server(
         limit: Annotated[int, Field(description="Most results to return.", ge=1, le=50)] = 10,
     ) -> UpNextList:
         """YouTube's own personalised Up next list for a video: what YouTube would suggest
-        watching after it. Returns ID, title, channel, duration and URL of each.
+        watching after it. Returns ID, title, channel, duration, URL, publish date and a
+        short description of each.
 
         Seen videos and Shorts are left out unless asked for. If Up next can't be read,
         falls back to a YouTube search (100 Data API quota units) and says so.
@@ -598,7 +638,8 @@ def create_server(
     ) -> VideoList:
         """Get the user's YouTube home feed: what YouTube currently thinks they'd like.
 
-        Returns ID, title, channel, duration and URL of each video, top of the feed first.
+        Returns ID, title, channel, duration, URL, publish date and a short description of
+        each video, top of the feed first.
         Seen videos and Shorts are left out unless asked for.
         """
         try:
@@ -823,8 +864,8 @@ def create_server(
         watches. Shorts, Music plays and barely watched videos don't count.
 
         Themes are unnamed: name each one yourself from its sample titles and keywords
-        (e.g. "ultra/trail running"). Call it first when suggesting videos, instead of
-        loading the whole Watch history.
+        (e.g. "ultra/trail running"). Pass a sample's ID to get_up_next for more like it.
+        Call it first when suggesting videos, instead of loading the whole Watch history.
         """
         nonlocal profile_cache
         notices = [refresh_if_stale()]

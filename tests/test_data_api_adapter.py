@@ -44,6 +44,7 @@ async def test_parses_recorded_video_details(make_server: Callable[..., FastMCP]
         "description": "The official video for \u201cNever Gonna Give You Up\u201d by Rick Astley.",
         "duration_seconds": 214,
         "topics": ["Music", "Pop music", "Rock & roll"],
+        "published_at": "2009-10-25T06:57:33Z",
         "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
     }
     (request,) = seen
@@ -62,6 +63,7 @@ async def test_video_without_tags(make_server: Callable[..., FastMCP]):
     assert result.structured_content["tags"] == []
     assert result.structured_content["topics"] == []
     assert result.structured_content["duration_seconds"] == 19
+    assert result.structured_content["published_at"] is None
 
 
 @pytest.mark.parametrize(

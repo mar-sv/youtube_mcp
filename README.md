@@ -15,15 +15,22 @@ There is no other auth: make the path a long random secret, e.g. `/mcp-$(openssl
 
 | Tool | What it does |
 |---|---|
-| `get_taste_profile()` | Top channels and Themes (groups of videos about the same subject, across channels) from your Watch history and Liked videos, weighted towards recent viewing. Call it first when asking for suggestions. |
+| `get_taste_profile()` | Top channels and Themes (groups of videos about the same subject, across channels) from your Watch history and Liked videos, weighted towards recent viewing; Shorts and barely watched videos (10% or less) don't count. Each Theme lists sample videos with their IDs, e.g. for `get_up_next`. Call it first when asking for suggestions. |
 | `search_youtube(query, include_seen=false, include_shorts=false, limit=10)` | YouTube search (Data API, 100 quota units per call). Seen videos and Shorts left out unless asked for. |
 | `get_up_next(video, include_seen=false, include_shorts=false, limit=10)` | YouTube's personalised Up next list for a video. Falls back to a search for its title and channel (100 units) when Up next can't be read. |
 | `get_home_feed(include_seen=false, include_shorts=false, limit=10)` | Your YouTube home feed, top first. Seen videos and Shorts left out unless asked for. |
-| `get_video(id_or_url)` | Title, channel, tags, topics (YouTube's topic categories), description, duration and URL for a video ID or watch / youtu.be / shorts URL. Cached locally. |
+| `get_video(id_or_url)` | Title, channel, tags, topics (YouTube's topic categories), description, duration, publish date and URL for a video ID or watch / youtu.be / shorts URL. Cached locally. |
 | `search_history(query, limit=10)` | Search your Watch history (titles and channels) by keyword, then by meaning, Shorts included. Works offline from the Store. |
 | `get_recent_watch_history(limit=10, offset=0, include_shorts=false)` | What you watched most recently, newest first, with each video's Watch day. One entry per video (its latest watch); Shorts hidden unless asked for; page back with `offset`. Works offline from the Store. |
 | `get_liked(limit=10)` | Your Liked videos, most recently liked first, Shorts left out. Works offline from the Store. |
 | `refresh()` | Fetch new Watch history entries and replace the stored Liked videos with the current ones now (videos no longer liked are dropped). Tools that read your Taste signals already do this when they are over an hour old. |
+
+`search_youtube`, `get_up_next` and `get_home_feed` list each video's ID, title, channel,
+duration, URL, publish date (`published_on`) and a short description: the first 200 characters
+of its description without links, sponsor reads or channel promotion (empty if nothing is left).
+Video details cached by a version before publish dates were fetched are fetched again when a
+tool next needs that video (1 quota unit per 50), never all at once; if that fails, the cached
+details serve without a date.
 
 Your Watch history, Liked videos, home feed and Up next all come from your logged-in YouTube
 session in Firefox (see `docs/adr/0001-firefox-cookies-as-history-source.md`). YouTube Music plays

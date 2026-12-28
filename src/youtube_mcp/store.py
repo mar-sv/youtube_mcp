@@ -128,6 +128,15 @@ class Liked(BaseModel):
     duration_seconds: int | None
 
 
+def barely_watched(video: Watched | Liked) -> bool:
+    """Whether `video` is a Barely watched Watch history entry; a Liked video never is."""
+    return (
+        isinstance(video, Watched)
+        and video.watched_percent is not None
+        and video.watched_percent <= BARELY_WATCHED_PERCENT
+    )
+
+
 EMBEDDED_TAGS = 10
 """At most this many of a video's tags (its first ones) are embedded."""
 
@@ -139,7 +148,13 @@ def embedding_text(title: str, channel: str, details: VideoDetails | None) -> st
     text = f"{title} — {channel}" if channel else title
     if details is None:
         return text
-    parts = [text, ", ".join(details.topics), ", ".join(details.tags[:EMBEDDED_TAGS])]
+    return ". ".join(p for p in (text, embedded_details(details)) if p)
+
+
+def embedded_details(details: VideoDetails) -> str:
+    """The part of `embedding_text` that comes from a video's details: its topics and first
+    tags. Details fetched again with the same part change no vector."""
+    parts = [", ".join(details.topics), ", ".join(details.tags[:EMBEDDED_TAGS])]
     return ". ".join(p for p in parts if p)
 
 
@@ -195,6 +210,21 @@ class Store:
             ).fetchall()
         videos = (VideoDetails.model_validate_json(details) for (details,) in rows)
         return {v.id: v for v in videos}
+
+    def undated_videos(self, ids: Iterable[str]) -> set[str]:
+        """Those of `ids` whose details were cached before publish dates were fetched
+        (before #29; kept until replaced). A null publish date, as fetched, is not one."""
+        ids = list(ids)
+        if not ids:
+            return set()
+        marks = ",".join("?" * len(ids))
+        with self._lock:
+            rows = self._db.execute(
+                f"SELECT id FROM video_details WHERE id IN ({marks}) "
+                "AND json_type(details, '$.published_at') IS NULL",
+                ids,
+            ).fetchall()
+        return {i for (i,) in rows}
 
     def cache_videos(self, videos: Iterable[VideoDetails], fetched_at: datetime) -> None:
         with self._lock, self._db:

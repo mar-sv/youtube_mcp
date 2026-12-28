@@ -1,3 +1,5 @@
+from datetime import UTC, datetime
+
 from fastmcp import Client, FastMCP
 
 from tests.conftest import MakeServer
@@ -36,6 +38,8 @@ async def test_search_returns_concise_items_in_result_order(make_server: MakeSer
             "channel": "Rust Talks",
             "duration_seconds": 754,
             "url": "https://www.youtube.com/watch?v=bbbbbbbbbbb",
+            "published_on": None,
+            "description": "",
         },
         {
             "id": "aaaaaaaaaaa",
@@ -43,6 +47,8 @@ async def test_search_returns_concise_items_in_result_order(make_server: MakeSer
             "channel": "Tokio",
             "duration_seconds": 3600,
             "url": "https://www.youtube.com/watch?v=aaaaaaaaaaa",
+            "published_on": None,
+            "description": "",
         },
     ]
 
@@ -169,3 +175,39 @@ async def test_no_results_is_an_empty_list(make_server: MakeServer):
     result = await search(make_server(FakeDataApi()))
 
     assert result == {"items": [], "hint": None, "notice": None}
+
+
+async def test_items_carry_publish_date_and_a_short_description_without_links_or_sponsors(
+    make_server: MakeServer,
+):
+    described = video("ccccccccccc", "Async Rust explained", "Rust Talks").model_copy(
+        update={
+            "published_at": datetime(2025, 3, 4, 18, 30, tzinfo=UTC),
+            "description": (
+                "We build an async runtime from scratch, step by step.\n"
+                "Code: https://example.com/runtime\n"
+                "\n"
+                "This video is sponsored by Acme VPN. Use code RUST for 20% off!\n"
+                "Support the channel on Patreon: https://patreon.example/rusttalks\n"
+                "Then we look at wakers www.example.org/wakers and pinning."
+            ),
+        }
+    )
+
+    result = await search(make_server(search_api(described)))
+
+    (item,) = result["items"]
+    assert item["published_on"] == "2025-03-04"
+    assert item["description"] == (
+        "We build an async runtime from scratch, step by step. Then we look at wakers and pinning."
+    )
+
+
+async def test_a_long_description_is_cut_at_a_word_to_200_characters(make_server: MakeServer):
+    wordy = video("ccccccccccc").model_copy(update={"description": "word " * 100})
+
+    result = await search(make_server(search_api(wordy)))
+
+    (item,) = result["items"]
+    assert item["description"] == " ".join(["word"] * 39) + "…"
+    assert len(item["description"]) <= 200
