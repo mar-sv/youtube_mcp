@@ -52,6 +52,8 @@ async def test_returns_up_next_as_concise_items_in_order(
             "channel": "Some Channel",
             "duration_seconds": 600,
             "url": "https://www.youtube.com/watch?v=bbbbbbbbbbb",
+            "published_on": None,
+            "description": "",
         },
         {
             "id": "aaaaaaaaaaa",
@@ -59,6 +61,8 @@ async def test_returns_up_next_as_concise_items_in_order(
             "channel": "Tokio",
             "duration_seconds": 3600,
             "url": "https://www.youtube.com/watch?v=aaaaaaaaaaa",
+            "published_on": None,
+            "description": "",
         },
     ]
     assert result["fallback"] is None

@@ -41,6 +41,8 @@ async def test_home_feed_returns_concise_enriched_items_in_feed_order(
             "channel": "Rust Talks",
             "duration_seconds": 754,
             "url": "https://www.youtube.com/watch?v=bbbbbbbbbbb",
+            "published_on": None,
+            "description": "",
         },
         {
             "id": "aaaaaaaaaaa",
@@ -48,6 +50,8 @@ async def test_home_feed_returns_concise_enriched_items_in_feed_order(
             "channel": "Tokio",
             "duration_seconds": 3600,
             "url": "https://www.youtube.com/watch?v=aaaaaaaaaaa",
+            "published_on": None,
+            "description": "",
         },
     ]
     assert found["hint"] is None and found["notice"] is None

@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 
 from youtube_mcp.session import is_music_play
 from youtube_mcp.shorts import is_short
-from youtube_mcp.store import Liked, Watched
+from youtube_mcp.store import Liked, Watched, barely_watched
 from youtube_mcp.themes import Signal, Theme, themes
 
 TOP_CHANNELS = 10
@@ -86,7 +86,7 @@ def taste_profile(
 
 def taste_signals(watched: Sequence[Watched], liked: Sequence[Liked]) -> list[Signal]:
     """The weighted Taste signals of a Watch history (newest first) and Liked videos (most
-    recently liked first); Shorts and Music plays are not signals."""
+    recently liked first); Shorts, Music plays and Barely watched entries are not signals."""
     signals: list[Signal] = []
     for rank, w in enumerate(watched):
         recency = _decay(rank, WATCH_HALF_LIFE)
@@ -102,7 +102,8 @@ def _decay(rank: int, half_life: int) -> float:
 
 
 def _counts(video: Watched | Liked) -> bool:
-    """Whether a stored video is a Taste signal for the profile: not a Short or Music play.
+    """Whether a stored video is a Taste signal for the profile: not a Short, Music play or
+    Barely watched entry (a Liked video counts even if its watch was barely started).
 
     Watch history entries carry the session's Short flag (it knows Shorts layouts that
     have no /shorts/ link); Liked videos are stored without one, so the Short rule decides.
@@ -110,4 +111,4 @@ def _counts(video: Watched | Liked) -> bool:
     short = (
         video.short if isinstance(video, Watched) else is_short(video.url, video.duration_seconds)
     )
-    return not short and not is_music_play(video.channel, video.url)
+    return not short and not is_music_play(video.channel, video.url) and not barely_watched(video)

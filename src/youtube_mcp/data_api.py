@@ -2,6 +2,7 @@
 
 import logging
 import re
+from datetime import datetime
 from typing import Any, Protocol
 from urllib.parse import unquote
 
@@ -22,6 +23,9 @@ class VideoDetails(BaseModel):
         default=[],
         description="YouTube's topic categories for the video (Wikipedia article names, "
         "e.g. 'Physical fitness'); often coarse.",
+    )
+    published_at: datetime | None = Field(
+        default=None, description="When the video was published; null if unknown."
     )
 
     @computed_field
@@ -179,4 +183,5 @@ def _video(item: dict[str, Any]) -> VideoDetails:
             unquote(url.rsplit("/", 1)[-1]).replace("_", " ")
             for url in item.get("topicDetails", {}).get("topicCategories", [])
         ],
+        published_at=snippet.get("publishedAt"),
     )
