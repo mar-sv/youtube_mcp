@@ -34,6 +34,7 @@ from youtube_mcp.session import (
     SessionUnavailable,
     UpNextUnavailable,
     YouTubeSession,
+    day_zone,
 )
 from youtube_mcp.shorts import is_short
 from youtube_mcp.store import (
@@ -1272,6 +1273,7 @@ def candidate_gatherer(
             ),
             start,
             settings,
+            day_zone(start),
         )
         ids = [i for i in ids if i not in rested]
         left_out[f"resting after {settings.rest_after_offers} offers"] = len(rested)

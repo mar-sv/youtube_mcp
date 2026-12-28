@@ -8,7 +8,7 @@ scripts run the same `rank` on stored Candidates, varying `SuggestSettings`.
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, tzinfo
 
 import numpy as np
 from numpy.typing import NDArray
@@ -283,21 +283,30 @@ def build_taste(
 
 
 def resting(
-    offers: Iterable[tuple[str, datetime]], now: datetime, settings: SuggestSettings
+    offers: Iterable[tuple[str, datetime]],
+    now: datetime,
+    settings: SuggestSettings,
+    zone: tzinfo = UTC,
 ) -> set[str]:
     """The videos resting at `now`, from their unanswered offers (video id, when offered):
     the `rest_after_offers`th offer since the last rest ended hides a video for `rest_days`.
+    Offers of a video on one day in `zone` count as one (the first).
 
     Not a dislike: it says nothing about similar videos or the channel. Seen videos are
     left out anyway; offers answered by Feedback are for the caller to leave out."""
     rest = timedelta(days=settings.rest_days)
     count: Counter[str] = Counter()
     until: dict[str, datetime] = {}
+    last_day: dict[str, date] = {}
     for video_id, at in sorted(offers, key=lambda o: o[1]):
         if video_id in until:
             if at < until[video_id]:
                 continue  # offered while resting (e.g. settings changed): not counted
             del until[video_id]
+        day = at.astimezone(zone).date()
+        if last_day.get(video_id) == day:
+            continue  # offered again the same day: one offer
+        last_day[video_id] = day
         count[video_id] += 1
         if count[video_id] >= settings.rest_after_offers:
             until[video_id] = at + rest
