@@ -57,7 +57,7 @@ A Candidate the server actually offered the user.
 _Avoid_: Recommendation, pick
 
 **Resting video**:
-A video offered as a Suggestion 3 times without being watched or getting Feedback: hidden for 30 days from the last offer, then counted afresh. Not a dislike: its channel and similar videos are unaffected.
+A video offered as a Suggestion on 3 different days without being watched or getting Feedback: hidden for 30 days from the last offer, then counted afresh. Several offers on one local day count as one. Not a dislike: its channel and similar videos are unaffected.
 _Avoid_: Ignored, blocked
 
 **Find**:
@@ -75,6 +75,14 @@ _Avoid_: LLM rating
 **Request**:
 What the user asks suggestions for, in their own words (e.g. "nice running videos"). Suggestions can also be asked for without one.
 _Avoid_: Query, prompt
+
+**Search**:
+A short YouTube query Claude makes from a Request (at most 3 per call). Searches replace the Request's words for searching YouTube and for judging which Candidates fit; the Request itself stays the user's words.
+_Avoid_: Query (for the Request itself)
+
+**Familiarity**:
+How close the user wants Suggestions to be to what they watched: usual (closest first), adjacent (related, but neither near-duplicates nor unrelated) or new (unlike what they watched first). Measured by similarity to the videos they watched most of or liked.
+_Avoid_: Novelty, diversity
 
 **Feedback**:
 What the user says they think of a Suggestion, a channel or a subject in everyday use, good or bad. Not watching a Suggestion is not Feedback, and Feedback is not a Rating.

@@ -1125,7 +1125,7 @@ it helps. Takes up to about {seconds} seconds."""
 
 class Gathered(NamedTuple):
     """What gathering found for one call: the Candidates, in order of first listing, and
-    the Request with its vector, both ready for `suggest.rank`."""
+    the Request with its vectors, both ready for `suggest.rank`."""
 
     candidates: list[Candidate]
     request: Request | None

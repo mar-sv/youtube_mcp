@@ -51,7 +51,7 @@ from youtube_mcp.embedder import Embedder
 from youtube_mcp.server import Clock, Gathered, offline_gatherer
 from youtube_mcp.session import YouTubeSession
 from youtube_mcp.store import Store, default_path
-from youtube_mcp.suggest import HOME_FEED, YOUTUBE_SEARCH, SuggestSettings, rank
+from youtube_mcp.suggest import HOME_FEED, YOUTUBE_SEARCH, Request, SuggestSettings, rank
 
 NO_REQUEST = "-"
 SETTINGS = SuggestSettings(time_limit_seconds=120, finish_seconds=60)
@@ -182,7 +182,7 @@ def _collect(
                 shown = f": {text or '(none)'}" if args.show_text else ""
                 print(f"Request r{n}{shown}", file=sys.stderr)
                 try:
-                    gathered = gather(text, None)
+                    gathered = gather(None if text is None else Request(text), None)
                 except ToolError as e:  # no source answered; the message names them all
                     if args.show_text:
                         raise SystemExit(f"r{n} ({text or 'no Request'}): {e}") from None
