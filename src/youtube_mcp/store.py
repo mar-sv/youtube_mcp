@@ -195,6 +195,10 @@ class Store:
             self._db.executescript(_SCHEMA)
             self._migrate()
 
+    def close(self) -> None:
+        with self._lock:
+            self._db.close()
+
     def _migrate(self) -> None:
         """Bring a Store created by an earlier version up to the current schema."""
         columns = {row[1] for row in self._db.execute("PRAGMA table_info(watch_history)")}
