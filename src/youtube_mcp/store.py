@@ -179,10 +179,6 @@ class Store:
             self._db.execute("DELETE FROM marks WHERE name = ?", (_BACKFILLED,))
         columns = {row[1] for row in self._db.execute("PRAGMA table_info(embeddings)")}
         if "text" not in columns:  # a Store from before #24
-            # Details cached before topics were fetched: drop them, to fetch them again.
-            self._db.execute(
-                "DELETE FROM video_details WHERE json_type(details, '$.topics') IS NULL"
-            )
             # Earlier vectors' text is unknown (a video may have been retitled since): left
             # NULL, every one is embedded again once.
             self._db.execute("ALTER TABLE embeddings ADD COLUMN text TEXT")
@@ -520,14 +516,16 @@ class Store:
                 self._revision += 1
 
     def videos_without_details(self) -> list[str]:
-        """Ids of stored Taste signals with no cached details that the Data API has not
+        """Ids of stored Taste signals with no cached details, or details cached before
+        topics were fetched (before #24; kept until replaced), that the Data API has not
         already reported unavailable: Watch history newest first, then Liked videos."""
         with self._lock:
             rows = self._db.execute(
                 "SELECT id FROM (SELECT id, 0 AS src, -seq AS pos FROM watch_history "
                 "UNION ALL SELECT id, 1, position FROM liked_videos "
                 "WHERE id NOT IN (SELECT id FROM watch_history)) "
-                "WHERE id NOT IN (SELECT id FROM video_details) "
+                "WHERE id NOT IN (SELECT id FROM video_details "
+                "WHERE json_type(details, '$.topics') IS NOT NULL) "
                 "AND id NOT IN (SELECT id FROM unavailable_videos) ORDER BY src, pos"
             ).fetchall()
         return [id_ for (id_,) in rows]

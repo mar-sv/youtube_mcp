@@ -172,6 +172,34 @@ async def test_details_cached_before_topics_existed_are_fetched_again(
     assert embedder.embedded == ["King of the desert 0 — Film 0. Running"]
 
 
+async def test_details_cached_before_vectors_existed_are_fetched_again_and_kept_meanwhile(
+    tmp_path: Path, make_server: MakeServer, session: FakeSession, embedder: FakeEmbedder
+):
+    path = tmp_path / "youtube_mcp.db"
+    session.watch(terse(0))
+    old = video("terse000000").model_dump_json(exclude={"topics"})
+    db = sqlite3.connect(path)
+    Store(path)  # create the schema, then make it a Store from before the embeddings table
+    with db:
+        db.execute("DROP TABLE embeddings")
+        db.execute(
+            "INSERT INTO video_details (id, details, fetched_at) VALUES (?, ?, '2025-01-01')",
+            ("terse000000", old),
+        )
+    db.close()
+    async with Client(make_server(FakeDataApi(error=QuotaExceeded()))) as c:
+        await c.call_tool("refresh", {})
+        kept = await c.call_tool("get_video", {"id_or_url": "terse000000"})
+    api = FakeDataApi([details("terse000000", ["Running"], [])])
+    async with Client(make_server(api)) as c:
+        await profile(c)
+
+    assert kept.structured_content is not None
+    assert kept.structured_content["title"] == "Video terse000000"
+    assert api.calls == [["terse000000"]]
+    assert embedder.embedded[-1] == "King of the desert 0 — Film 0. Running"
+
+
 class QuotaAfter(FakeDataApi):
     """Answers `calls` batches, then reports the quota used up."""
 
