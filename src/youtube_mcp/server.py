@@ -46,7 +46,9 @@ from youtube_mcp.store import (
 )
 from youtube_mcp.suggest import (
     HOME_FEED,
+    YOUTUBE_SEARCH,
     Candidate,
+    Request,
     SuggestSettings,
     Taste,
     build_taste,
@@ -970,6 +972,7 @@ def create_server(
             session=session,
             clock=clock,
             embedder=embedder,
+            search=lambda query: data_api.search(query, SEARCH_MAX_RESULTS),
             refresh_if_stale=refresh_if_stale,
             get_details=get_details,
             taste=lambda: current_taste(suggest),
@@ -1023,10 +1026,13 @@ def _later_day(entry: HistoryEntry, stored: StoredWatch) -> bool:
 SUGGEST_DESCRIPTION = """Suggest videos the user hasn't seen, ranked by their taste: {count}
 Suggestions, best first, each with a reason.
 
-Candidates come from the user's home feed and from Up next of the {seeds} latest videos
-they watched most of. Seen videos and Shorts are left out; with max_minutes, so are longer
-videos and those of unknown length. The list is varied: at most {per_channel} per channel,
-at most {per_theme} per Theme, and {new_slots} slots for channels never watched. A video
+Candidates come from the user's home feed, from Up next of the {seeds} latest videos they
+watched most of and, with a request, from one YouTube search for it (100 quota units).
+Seen videos and Shorts are left out; with max_minutes, so are longer videos and those of
+unknown length. With a request, Candidates that fit it come first, ordered by taste; the
+rest only fill the list. Pass the user's request in their words, but keep nuances out of
+it. The list is varied: at most {per_channel} per channel, at most {per_theme} per Theme
+(no Theme limit with a request), and {new_slots} slots for channels never watched. A video
 offered {rest_after} times without being watched rests for {rest_days} days: this is not a
 dislike, and its channel and similar videos are unaffected.
 
@@ -1043,6 +1049,7 @@ def _add_suggest_videos(
     session: YouTubeSession,
     clock: Clock,
     embedder: Embedder,
+    search: Callable[[str], list[str]],
     refresh_if_stale: Callable[[], str | None],
     get_details: Callable[[list[str]], dict[str, VideoDetails]],
     taste: Callable[[], Taste],
@@ -1096,8 +1103,10 @@ def _add_suggest_videos(
                 continue
             try:
                 answers[name] = future.result()
-            except (SessionUnavailable, UpNextUnavailable) as e:
-                log.warning("Suggestion source %s skipped: %s", name, e)
+            except (SessionUnavailable, UpNextUnavailable, DataApiError) as e:
+                (log.info if isinstance(e, ApiKeyMissing) else log.warning)(
+                    "Suggestion source %s skipped: %s", name, e
+                )
                 skipped.append(f"{name} ({e})")
             except Exception:
                 log.exception("Suggestion source %s failed", name)
@@ -1124,6 +1133,17 @@ def _add_suggest_videos(
         ),
     )
     def suggest_videos(
+        request: Annotated[
+            str | None,
+            Field(
+                description=(
+                    "What the user asks for, in their own words, e.g. 'nice running videos'. "
+                    "Adds one YouTube search (100 Data API quota units); leave out when the "
+                    "user just wants something good."
+                ),
+                max_length=200,
+            ),
+        ] = None,
         max_minutes: Annotated[
             int | None,
             Field(
@@ -1135,6 +1155,7 @@ def _add_suggest_videos(
             ),
         ] = None,
     ) -> SuggestionList:
+        request = (request or "").strip() or None
         notices: list[str | None] = []
         if not store.watch_history_backfilled():
             # The one-time first import may take minutes: not covered by the time limit.
@@ -1144,6 +1165,8 @@ def _add_suggest_videos(
         sources_end = end - timedelta(seconds=settings.finish_seconds)
         # The home feed doesn't depend on the Taste signals: read it while they refresh.
         futures = {HOME_FEED: started(home)}
+        if request is not None:
+            futures[YOUTUBE_SEARCH] = started(lambda: [(i, False) for i in search(request)])
         refreshing = started(refresh_if_stale)
         wait_until(
             min(start + timedelta(seconds=settings.refresh_seconds), sources_end), [refreshing]
@@ -1210,35 +1233,43 @@ def _add_suggest_videos(
 
         current = taste()
         vectors: list[NDArray[np.float32] | None] = [None] * len(videos)
+        request_vector: NDArray[np.float32] | None = None
+        in_order = "Listed in YouTube's order" + (
+            "." if request is None else ", those fitting the Request first."
+        )
         if not current.videos:
             why = embedder_unavailable() or (
                 "no video watched most of or liked has a vector yet (they may still be "
                 "being embedded)."
             )
-            notices.append(f"Not ranked by taste: {why} Listed in YouTube's order.")
-        elif videos:
+            notices.append(f"Not ranked by taste: {why} {in_order}")
+        if videos and (current.videos or request is not None):
             texts = [embedding_text(d.title, d.channel, d) for d in videos]
+            if request is not None:
+                texts.append(request)  # embedded with them: its similarity decides fit
             embedding = started(lambda: embedder.embed(texts))
             wait_until(end, [embedding])
             try:
                 if not embedding.done():
                     notices.append(
-                        "Not ranked by taste: embedding the Candidates took too long. "
-                        "Listed in YouTube's order."
+                        f"Not ranked by taste: embedding the Candidates took too long. {in_order}"
                     )
                 else:
                     vectors = list(embedding.result())
+                    if request is not None:
+                        request_vector = vectors.pop()
             except EmbedderUnavailable as e:
                 log.warning("Ranking by taste skipped: %s", e)
-                notices.append(f"Not ranked by taste: {e} Listed in YouTube's order.")
+                notices.append(f"Not ranked by taste: {e} {in_order}")
             except Exception:
                 log.exception("Embedding Candidates failed")
                 notices.append(
                     "Not ranked by taste: embedding failed unexpectedly (see the server log). "
-                    "Listed in YouTube's order."
+                    + in_order
                 )
         candidates = [Candidate(d, places[d.id], v) for d, v in zip(videos, vectors, strict=True)]
-        ranked = rank(candidates, current, settings)
+        fit = None if request is None else Request(request, request_vector)
+        ranked = rank(candidates, current, settings, fit)
         try:
             # Every returned Suggestion, shown or not; request: None when none was given.
             store.log_suggestions([r.candidate.video.id for r in ranked], None, clock())

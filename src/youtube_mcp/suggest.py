@@ -1,4 +1,5 @@
-"""Suggestions: Candidates ranked by taste, then picked for variety (ADR 0005).
+"""Suggestions: Candidates ranked by fit to the Request and by taste, then picked for
+variety (ADR 0005).
 
 Pure: no I/O, no clock. The server gathers Candidates and builds the Taste; the replay
 scripts run the same `rank` on stored Candidates, varying `SuggestSettings`.
@@ -20,6 +21,9 @@ from youtube_mcp.themes import ATTACH_SIMILARITY
 
 HOME_FEED = "home feed"
 """The source name of the home feed."""
+
+YOUTUBE_SEARCH = "YouTube search"
+"""The source name of the YouTube search for the Request."""
 
 
 def up_next_source(title: str) -> str:
@@ -63,6 +67,14 @@ class SuggestSettings:
     rest_days: float = 30
     """A resting video is hidden for this many days from its last offer; then its count of
     offers starts again."""
+    request_fit: float = 0.4
+    """A Candidate fits the Request when its fit reaches this: its similarity to the
+    Request plus its search bonus. Candidates that fit come first, ordered by taste."""
+    search_fit: float = 0.4
+    """The search bonus of YouTube's top search result for the Request; it falls linearly
+    to 0 at place `search_fit_places`. Short Requests match weakly by similarity alone."""
+    search_fit_places: int = 20
+    """Search results from this place (0 = top) on get no search bonus."""
     up_next_seeds: int = 3
     """Up next is read for this many of the latest videos watched most of."""
     time_limit_seconds: float = 30
@@ -190,30 +202,86 @@ def resting(
     return {v for v, end in until.items() if now < end}
 
 
-def rank(candidates: Sequence[Candidate], taste: Taste, settings: SuggestSettings) -> list[Ranked]:
+@dataclass(frozen=True)
+class Request:
+    """What the user asked for. `vector` is None when it couldn't be embedded; the
+    Candidates' places in the `YOUTUBE_SEARCH` source come with the Candidates."""
+
+    text: str
+    vector: NDArray[np.float32] | None = None
+
+
+def rank(
+    candidates: Sequence[Candidate],
+    taste: Taste,
+    settings: SuggestSettings,
+    request: Request | None = None,
+) -> list[Ranked]:
     """Up to `settings.count` Candidates, best first, picked for variety.
 
-    By taste when the Taste has videos and every Candidate a vector; otherwise in source
-    order (best place in any source, then the order Candidates are given in).
+    With a Request, Candidates that fit it come first; the rest only fill the list, and
+    there is no Theme limit. Within each, by taste when the Taste has videos and every
+    Candidate a vector; otherwise in source order (best place in any source, then the
+    order Candidates are given in).
     """
     by_taste = bool(taste.videos) and all(c.vector is not None for c in candidates)
     scored = _scored(candidates, taste, settings) if by_taste and candidates else None
+    fit = _fits(candidates, request, settings)
+    fits = fit or [True] * len(candidates)
     if scored is None:
-        order = sorted(range(len(candidates)), key=lambda i: (_best_place(candidates[i]), i))
+        order = sorted(
+            range(len(candidates)), key=lambda i: (not fits[i], _best_place(candidates[i]), i)
+        )
         themes: list[int | None] = [None] * len(candidates)
     else:
-        order = sorted(range(len(candidates)), key=lambda i: (-scored.scores[i], i))
-        themes = scored.themes
+        order = sorted(range(len(candidates)), key=lambda i: (not fits[i], -scored.scores[i], i))
+        themes = scored.themes if request is None else [None] * len(candidates)
     new = [c.video.channel not in taste.known_channels for c in candidates]
-    picked = _pick(candidates, order, themes, new, settings)
+    # The slots for never-watched channels go only to Candidates that fit the Request.
+    slotted = [n and f for n, f in zip(new, fits, strict=True)]
+    picked = _pick(candidates, order, themes, slotted, settings)
     return [
         Ranked(
             candidates[i],
             None if scored is None else float(scored.scores[i]),
-            _reason(candidates[i], i, scored, new[i], over, settings),
+            _reason(
+                candidates[i],
+                i,
+                scored,
+                None if fit is None else fit[i],
+                new[i],
+                over,
+                settings,
+            ),
         )
         for i, over in picked
     ]
+
+
+def _fits(
+    candidates: Sequence[Candidate], request: Request | None, settings: SuggestSettings
+) -> list[bool] | None:
+    """Whether each Candidate fits the Request; None without one, or when fit is unknown
+    (no vectors and no search places). Without vectors, those YouTube's search listed fit."""
+    if request is None:
+        return None
+    if request.vector is None or any(c.vector is None for c in candidates):
+        if not any(YOUTUBE_SEARCH in c.places for c in candidates):
+            return None
+        return [YOUTUBE_SEARCH in c.places for c in candidates]
+    wanted = _unit(request.vector).astype(np.float64)
+    fits = []
+    for c in candidates:
+        similarity = float(_unit(c.vector).astype(np.float64) @ wanted)
+        place = c.places.get(YOUTUBE_SEARCH)
+        # search_fit == request_fit by default: the top search result always fits. Tunable.
+        bonus = (
+            0.0
+            if place is None
+            else settings.search_fit * max(0.0, 1 - place / settings.search_fit_places)
+        )
+        fits.append(similarity + bonus >= settings.request_fit)
+    return fits
 
 
 @dataclass(frozen=True)
@@ -306,11 +374,14 @@ def _reason(
     candidate: Candidate,
     i: int,
     scored: _Scores | None,
+    fits: bool | None,
     new: bool,
     went_over: str | None,
     settings: SuggestSettings,
 ) -> str:
     parts = []
+    if fits is not None:
+        parts.append("Fits your Request" if fits else "Doesn't fit your Request; fills the list")
     if scored is None:
         parts.append("YouTube's order (not ranked by taste)")
     else:

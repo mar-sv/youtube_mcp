@@ -1,5 +1,6 @@
-"""suggest_videos through the MCP interface: Candidates from the home feed and Up next,
-ranked by taste, with variety limits."""
+"""suggest_videos through the MCP interface: Candidates from the home feed, Up next and,
+with a Request, a YouTube search, ranked by fit to the Request and taste, with variety
+limits."""
 
 import sqlite3
 import threading
@@ -22,7 +23,7 @@ from tests.fakes import (
     up_next,
     video,
 )
-from youtube_mcp.data_api import VideoDetails
+from youtube_mcp.data_api import ApiKeyMissing, DataApiError, QuotaExceeded, VideoDetails
 from youtube_mcp.embedder import EmbedderUnavailable
 from youtube_mcp.session import HistoryEntry, UpNextEntry
 from youtube_mcp.store import Store
@@ -68,7 +69,7 @@ async def test_the_tool_is_off_unless_turned_on(make_server: MakeServer):
     assert "offered 3 times" in tool.description and "30 days" in tool.description
     assert tool.annotations is not None and tool.annotations.read_only_hint is True
     props = tool.input_schema["properties"]
-    assert set(props) == {"max_minutes"}
+    assert set(props) == {"request", "max_minutes"}
     assert props["max_minutes"]["anyOf"][0]["minimum"] == 1
     assert tool.input_schema.get("required", []) == []
 
@@ -682,3 +683,187 @@ async def test_suggestions_come_back_even_when_they_cant_be_logged(
 
     assert ids(found) == ["home0000001"]
     assert "not logged" in found["notice"]
+
+
+async def test_a_request_adds_exactly_one_search_and_none_without(
+    make_server: MakeServer, session: FakeSession
+):
+    api = feed(session, cand("home0000001", "Home"))
+    api.results = {"cosy cabin builds": ["srch0000001"]}
+    api.videos["srch0000001"] = video("srch0000001", "Building a cabin")
+    async with Client(make_server(api, suggest=ON)) as c:
+        without = await suggest(c)
+        searches_without = len(api.searches)
+        found = await suggest(c, request="cosy cabin builds")
+
+    assert ids(without) == ["home0000001"] and searches_without == 0
+    assert [q for q, _ in api.searches] == ["cosy cabin builds"]
+    assert set(ids(found)) == {"home0000001", "srch0000001"}
+    hit = next(i for i in found["items"] if i["id"] == "srch0000001")
+    assert "YouTube search #1" in hit["reason"]
+
+
+async def test_candidates_fitting_the_request_rank_above_those_matching_taste_better(
+    make_server: MakeServer, session: FakeSession
+):
+    session.watch(*(watched(n, f"Trail running day {n}") for n in range(3)))
+    api = feed(
+        session,
+        cand("runs0000001", "Ultra marathon in the mountains"),
+        cand("bake0000001", "Sourdough baking at home"),  # fits by meaning, not searched
+        cand("other000001", "City walk at night"),
+    )
+    api.results = {"bread baking": ["rand0000001", "bake0000002"]}
+    api.videos.update(
+        {
+            "bake0000002": video("bake0000002", "Bagels and bread"),
+            "rand0000001": video("rand0000001", "Kitchen tour"),  # fits by its search place
+        }
+    )
+    async with Client(make_server(api, suggest=ON)) as c:
+        found = await suggest(c, request="bread baking")
+
+    assert set(ids(found)[:3]) == {"bake0000001", "bake0000002", "rand0000001"}
+    assert ids(found)[3:] == ["runs0000001", "other000001"]
+    assert all("Fits your Request" in i["reason"] for i in found["items"][:3])
+    assert "Fits your Request" not in found["items"][3]["reason"]
+
+
+async def test_among_candidates_fitting_the_request_taste_decides_the_order(
+    make_server: MakeServer, session: FakeSession
+):
+    session.watch(*(watched(n, f"Clip subject7 part {n}") for n in range(3)))
+    api = feed(session, cand("home0000001", "Clip subject7 extra"))
+    api.results = {"trail running": ["runs0000001", "runs0000002"]}
+    api.videos.update(
+        {
+            "runs0000001": video("runs0000001", "Trail running subject6"),
+            "runs0000002": video("runs0000002", "Trail running subject7"),
+        }
+    )
+    async with Client(make_server(api, suggest=ON)) as c:
+        found = await suggest(c, request="trail running")
+
+    assert ids(found) == ["runs0000002", "runs0000001", "home0000001"]
+
+
+async def test_with_a_request_the_theme_limit_is_off_but_the_channel_limit_holds(
+    make_server: MakeServer, session: FakeSession
+):
+    session.watch(*(watched(n, f"Trail running day {n}", f"Runner {n}") for n in range(7)))
+    session.watch(*(watched(10 + n, f"Sourdough bread {n}", "Baker") for n in range(5)))
+    runs = [cand(f"runs{n:07d}", f"Ultra marathon {n}", f"Runner {n}") for n in range(5)]
+    same = [cand(f"same{n:07d}", f"Marathon pacing {n}", "Runner 0") for n in range(2)]
+    others = [cand(f"othr{n:07d}", f"Clip subject{n}", f"Runner {n}") for n in range(7)]
+    api = feed(session, *others)
+    api.results = {"ultra marathons": [v.id for _, v in runs + same]}
+    api.videos.update({v.id: v for _, v in runs + same})
+    async with Client(make_server(api, suggest=ON)) as c:
+        found = await suggest(c, request="ultra marathons")
+
+    assert len(found["items"]) == 10
+    assert set(ids(found)[:6]) == {*(f"runs{n:07d}" for n in range(5)), "same0000000"}
+    assert [i["channel"] for i in found["items"]].count("Runner 0") == 2
+    assert not any("limit" in i["reason"] for i in found["items"])
+
+
+class FailingSearch(FakeDataApi):
+    """A Data API whose search fails while video details still work."""
+
+    def __init__(self, error: DataApiError, videos: Iterable[VideoDetails]):
+        super().__init__(videos)
+        self.search_error = error
+
+    def search(self, query: str, max_results: int) -> list[str]:
+        super().search(query, max_results)
+        raise self.search_error
+
+
+@pytest.mark.parametrize(
+    ("error", "said"), [(QuotaExceeded(), "quota is used up"), (ApiKeyMissing(), "not set")]
+)
+async def test_a_failed_search_leaves_the_other_sources_answering_with_a_notice(
+    make_server: MakeServer, session: FakeSession, error: DataApiError, said: str
+):
+    home = cand("bake0000001", "Sourdough baking at home")
+    api = FailingSearch(error, [home[1], video("other000001", "City walk")])
+    session.home = [entry("other000001", "City walk"), home[0]]
+    async with Client(make_server(api, suggest=ON)) as c:
+        found = await suggest(c, request="bread baking")
+
+    assert ids(found) == ["bake0000001", "other000001"]  # fit by meaning still counts
+    assert "YouTube search" in found["notice"] and said in found["notice"]
+    assert "those fitting the Request first" in found["notice"]
+
+
+async def test_a_blank_request_is_no_request(make_server: MakeServer, session: FakeSession):
+    api = feed(session, cand("home0000001", "Home"))
+    async with Client(make_server(api, suggest=ON)) as c:
+        found = await suggest(c, request="  ")
+
+    assert api.searches == []
+    assert ids(found) == ["home0000001"]
+    assert "Request" not in found["items"][0]["reason"]
+
+
+async def test_with_neither_search_nor_vectors_fit_is_unknown_and_new_channels_keep_slots(
+    make_server: MakeServer, session: FakeSession, embedder: FakeEmbedder
+):
+    known = [cand(f"knwn{n:07d}", f"Clip {n}", f"Known {n}") for n in range(11)]
+    known_channels(session, *(f"Known {n}" for n in range(11)))
+    fresh = cand("newc0000001", "Fresh", "Newcomer")
+    api = FailingSearch(QuotaExceeded(), [v for _, v in [*known, fresh]])
+    session.home = [e for e, _ in [*known, fresh]]
+    embedder.error = EmbedderUnavailable("The embedding model could not be loaded.")
+    async with Client(make_server(api, suggest=ON)) as c:
+        found = await suggest(c, request="bread baking")
+
+    assert len(found["items"]) == 10
+    assert "newc0000001" in ids(found)
+    assert not any("Request" in i["reason"] for i in found["items"])
+    assert "quota is used up" in found["notice"]
+
+
+class SlowSearch(FakeDataApi):
+    def __init__(self, hang: Hang, videos: Iterable[VideoDetails]):
+        super().__init__(videos)
+        self.hang = hang
+
+    def search(self, query: str, max_results: int) -> list[str]:
+        self.hang()
+        return super().search(query, max_results)
+
+
+async def test_a_slow_search_cannot_hold_the_call_past_the_time_limit(
+    make_server: MakeServer, session: FakeSession, clock: FakeClock
+):
+    hang = Hang(clock, 31)
+    hang.armed = True
+    home = cand("home0000001", "Home")
+    api = SlowSearch(hang, [home[1]])
+    session.home = [home[0]]
+    try:
+        async with Client(make_server(api, suggest=ON)) as c:
+            found = await suggest(c, request="anything at all")
+            answered = not hang.release.is_set()
+    finally:
+        hang.release.set()
+
+    assert answered
+    assert ids(found) == ["home0000001"]
+    assert "YouTube search (no answer in time)" in found["notice"]
+
+
+async def test_without_the_embedder_searched_candidates_come_first_in_youtubes_order(
+    make_server: MakeServer, session: FakeSession, embedder: FakeEmbedder
+):
+    session.watch(*(watched(n, f"Trail running day {n}") for n in range(3)))
+    api = feed(session, cand("home0000001", "Bread baking at home"))
+    api.results = {"bread baking": ["srch0000002", "srch0000001"]}
+    api.videos.update({i: video(i) for i in ("srch0000001", "srch0000002")})
+    embedder.error = EmbedderUnavailable("The embedding model could not be loaded.")
+    async with Client(make_server(api, suggest=ON)) as c:
+        found = await suggest(c, request="bread baking")
+
+    assert ids(found) == ["srch0000002", "srch0000001", "home0000001"]
+    assert "could not be loaded" in found["notice"]
