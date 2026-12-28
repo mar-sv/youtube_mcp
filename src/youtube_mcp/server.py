@@ -481,7 +481,7 @@ def create_server(
         ],
     ) -> VideoDetails:
         """Get a YouTube video's title, channel, tags, topics, description, duration, publish
-        date and URL.
+        date, view count and URL.
 
         Use it to judge what a video is about, e.g. before suggesting similar ones.
         """
