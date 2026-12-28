@@ -94,6 +94,24 @@ CREATE TABLE IF NOT EXISTS suggestion_log (
     offered_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS suggestion_log_video ON suggestion_log (video_id);
+-- Feedback the user gave in chat, oldest first; undone rows are kept (ADR 0005).
+-- kind: video, channel or subject. target: video id, channel name as stored, or subject
+-- text. positive: 1 or 0. label: what reasons call it (video title, channel, subject).
+-- text: what was embedded for it, NULL when nothing is (channels, videos without details).
+-- vector, model: its vector (little-endian float32) and embedding model, NULL until
+-- embedded. given_at, undone_at: ISO date and time; undone_at NULL while in effect.
+CREATE TABLE IF NOT EXISTS feedback (
+    seq INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL,
+    target TEXT NOT NULL,
+    positive INTEGER NOT NULL,
+    label TEXT NOT NULL,
+    text TEXT,
+    vector BLOB,
+    model TEXT,
+    given_at TEXT NOT NULL,
+    undone_at TEXT
+);
 """
 
 _BACKFILLED = "watch_history_backfilled"
@@ -123,6 +141,27 @@ class LoggedSuggestion(NamedTuple):
     place: int
     """0 is the top of the list."""
     offered_at: datetime
+
+
+class StoredFeedback(NamedTuple):
+    """One Feedback as given; `undone_at` is None while it is in effect."""
+
+    seq: int
+    kind: str
+    """"video", "channel" or "subject"."""
+    target: str
+    """Video id, channel name as the Store has it, or subject text."""
+    positive: bool
+    label: str
+    """What reasons call it: the video's title, the channel or the subject."""
+    text: str | None
+    """What its vector is embedded from; None when it has none (channels, videos whose
+    details couldn't be fetched)."""
+    vector: NDArray[np.float32] | None
+    model: str | None
+    """The embedding model of `vector`."""
+    given_at: datetime
+    undone_at: datetime | None
 
 
 class Watched(BaseModel):
@@ -280,6 +319,91 @@ class Store:
                 ids,
             ).fetchall()
         return [LoggedSuggestion(v, r, p, datetime.fromisoformat(at)) for v, r, p, at in rows]
+
+    def add_feedback(
+        self,
+        kind: str,
+        target: str,
+        positive: bool,
+        label: str,
+        text: str | None,
+        vector: NDArray[np.float32] | None,
+        model: str | None,
+        given_at: datetime,
+    ) -> StoredFeedback:
+        """Save one Feedback; it is in effect until undone, above any earlier one on the
+        same target."""
+        blob = None if vector is None else np.asarray(vector, dtype="<f4").tobytes()
+        with self._lock, self._db:
+            seq = self._db.execute(
+                "INSERT INTO feedback "
+                "(kind, target, positive, label, text, vector, model, given_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (kind, target, positive, label, text, blob, model, given_at.isoformat()),
+            ).lastrowid
+        assert seq is not None
+        return StoredFeedback(
+            seq, kind, target, positive, label, text, vector, model, given_at, None
+        )
+
+    def feedback(self) -> list[StoredFeedback]:
+        """All Feedback ever given, undone included, oldest first."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT seq, kind, target, positive, label, text, vector, model, given_at, "
+                "undone_at FROM feedback ORDER BY seq"
+            ).fetchall()
+        return [
+            StoredFeedback(
+                seq,
+                kind,
+                target,
+                bool(positive),
+                label,
+                text,
+                None if blob is None else np.frombuffer(blob, dtype="<f4"),
+                model,
+                datetime.fromisoformat(given_at),
+                None if undone_at is None else datetime.fromisoformat(undone_at),
+            )
+            for seq, kind, target, positive, label, text, blob, model, given_at, undone_at in rows
+        ]
+
+    def feedback_in_effect(self) -> list[StoredFeedback]:
+        """The Feedback in effect, oldest first: per kind and target (case ignored), the
+        latest not undone."""
+        latest: dict[tuple[str, str], StoredFeedback] = {}
+        for f in self.feedback():
+            if f.undone_at is None:
+                latest.pop((key := (f.kind, f.target.casefold())), None)
+                latest[key] = f
+        return list(latest.values())
+
+    def undo_feedback(self, seq: int, at: datetime) -> None:
+        """Mark one Feedback undone at `at`; an earlier one on its target takes effect again."""
+        with self._lock, self._db:
+            self._db.execute(
+                "UPDATE feedback SET undone_at = ? WHERE seq = ? AND undone_at IS NULL",
+                (at.isoformat(), seq),
+            )
+
+    def set_feedback_vector(self, seq: int, vector: NDArray[np.float32], model: str) -> None:
+        with self._lock, self._db:
+            self._db.execute(
+                "UPDATE feedback SET vector = ?, model = ? WHERE seq = ?",
+                (np.asarray(vector, dtype="<f4").tobytes(), model, seq),
+            )
+
+    def channel_name(self, name: str) -> str | None:
+        """The Store's spelling of channel `name` (case and outer spaces ignored), from the
+        Watch history, Liked videos or cached video details; None if no video has it."""
+        wanted = name.strip().casefold()
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT channel FROM watch_history UNION SELECT channel FROM liked_videos "
+                "UNION SELECT json_extract(details, '$.channel') FROM video_details"
+            ).fetchall()
+        return next((c for (c,) in rows if c and c.casefold() == wanted), None)
 
     def stored_watch(self, video_id: str) -> StoredWatch | None:
         """Recency rank and Watch day of a stored Watch history entry, or None."""

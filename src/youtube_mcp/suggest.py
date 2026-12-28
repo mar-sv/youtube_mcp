@@ -88,6 +88,20 @@ class SuggestSettings:
     by `time_limit_seconds - finish_seconds` are skipped."""
     poll_seconds: float = 0.1
     """How often the clock is checked against the time limit while waiting."""
+    feedback_video_similarity: float = 0.75
+    """A Candidate is very similar to a video given Feedback at this similarity or more."""
+    feedback_subject_similarity: float = 0.5
+    """A Candidate is about a subject given Feedback at this similarity or more."""
+    feedback_request_similarity: float = 0.5
+    """Negative Feedback on a subject is ignored when the Request is this similar to it:
+    the Request asks for that subject."""
+    feedback_positive_boost: float = 0.05
+    """Added for a Candidate similar to a video or subject given positive Feedback, or from
+    a channel given positive Feedback."""
+    feedback_video_penalty: float = 0.05
+    """Taken off a Candidate very similar to a video given negative Feedback."""
+    feedback_subject_penalty: float = 0.15
+    """Taken off a Candidate about a subject given negative Feedback (not blocked)."""
 
 
 @dataclass(frozen=True)
@@ -97,6 +111,24 @@ class Candidate:
 
     video: VideoDetails
     places: Mapping[str, int]
+    vector: NDArray[np.float32] | None = None
+
+
+VIDEO, CHANNEL, SUBJECT = "video", "channel", "subject"
+"""The kinds of Feedback."""
+
+
+@dataclass(frozen=True)
+class Feedback:
+    """Feedback in effect, as ranking uses it: what it is about (a video, a channel or a
+    subject), its sign, a label for reasons (video title, channel name, subject) and, for a
+    video or subject, its vector (None when it couldn't be embedded: then it has no effect
+    on ranking). Hiding videos and channels given negative Feedback is the caller's job,
+    before ranking; ranking only moves similar Candidates."""
+
+    kind: str
+    positive: bool
+    label: str
     vector: NDArray[np.float32] | None = None
 
 
@@ -216,16 +248,20 @@ def rank(
     taste: Taste,
     settings: SuggestSettings,
     request: Request | None = None,
+    feedback: Sequence[Feedback] = (),
 ) -> list[Ranked]:
     """Up to `settings.count` Candidates, best first, picked for variety.
 
     With a Request, Candidates that fit it come first; the rest only fill the list, and
     there is no Theme limit. Within each, by taste when the Taste has videos and every
     Candidate a vector; otherwise in source order (best place in any source, then the
-    order Candidates are given in).
+    order Candidates are given in). When ranked by taste, `feedback` moves similar
+    Candidates up or down; negative subject Feedback the Request asks for is ignored.
     """
     by_taste = bool(taste.videos) and all(c.vector is not None for c in candidates)
-    scored = _scored(candidates, taste, settings) if by_taste and candidates else None
+    scored = (
+        _scored(candidates, taste, settings, feedback, request) if by_taste and candidates else None
+    )
     fit = _fits(candidates, request, settings)
     fits = fit or [True] * len(candidates)
     if scored is None:
@@ -291,9 +327,17 @@ class _Scores:
     nearest: list[TasteVideo]
     similarity: list[float]
     favourite: list[bool]
+    feedback: list[list[str]]
+    """What Feedback did to each Candidate, for its reason."""
 
 
-def _scored(candidates: Sequence[Candidate], taste: Taste, settings: SuggestSettings) -> _Scores:
+def _scored(
+    candidates: Sequence[Candidate],
+    taste: Taste,
+    settings: SuggestSettings,
+    feedback: Sequence[Feedback],
+    request: Request | None,
+) -> _Scores:
     matrix = np.stack([_unit(c.vector) for c in candidates])
     shaping = np.stack([v.vector for v in taste.videos])
     weights = np.array([v.weight for v in taste.videos])
@@ -308,6 +352,7 @@ def _scored(candidates: Sequence[Candidate], taste: Taste, settings: SuggestSett
         + settings.favourite_channel_boost * np.array(favourite, dtype=np.float64)
         + settings.source_boost * np.array([len(c.places) - 1 for c in candidates])
     )
+    adjust, said = _feedback_effects(candidates, matrix, feedback, request, settings)
     themes: list[int | None] = [None] * len(candidates)
     if taste.themes:
         fit = matrix @ np.stack(taste.themes).T
@@ -316,12 +361,85 @@ def _scored(candidates: Sequence[Candidate], taste: Taste, settings: SuggestSett
             if row[best] >= settings.theme_similarity:
                 themes[i] = best
     return _Scores(
-        scores=scores,
+        scores=scores + adjust,
         themes=themes,
         nearest=[taste.videos[int(n)] for n in nearest],
         similarity=[float(similarity[i, n]) for i, n in enumerate(nearest)],
         favourite=favourite,
+        feedback=said,
     )
+
+
+def _feedback_effects(
+    candidates: Sequence[Candidate],
+    matrix: NDArray[np.float32],
+    feedback: Sequence[Feedback],
+    request: Request | None,
+    settings: SuggestSettings,
+) -> tuple[NDArray[np.float64], list[list[str]]]:
+    """What Feedback adds to each Candidate's score, and what to say about it.
+
+    At most one boost and one penalty (the largest that applies) per Candidate, so that
+    several Feedback on one subject don't pile up."""
+    wanted = (
+        None
+        if request is None or request.vector is None
+        else _unit(request.vector).astype(np.float64)
+    )
+    similarities = matrix.astype(np.float64)
+    boost = np.zeros(len(candidates))
+    penalty = np.zeros(len(candidates))
+    up: list[str | None] = [None] * len(candidates)
+    down: list[str | None] = [None] * len(candidates)
+    for f in feedback:
+        if f.kind == CHANNEL:
+            if f.positive:
+                for i, c in enumerate(candidates):
+                    if c.video.channel.casefold() == f.label.casefold() and up[i] is None:
+                        boost[i] = settings.feedback_positive_boost
+                        up[i] = f"you said you like {f.label}"
+            continue
+        if f.vector is None:
+            continue
+        vector = _unit(f.vector).astype(np.float64)
+        if (
+            not f.positive
+            and f.kind == SUBJECT
+            and wanted is not None
+            and float(vector @ wanted) >= settings.feedback_request_similarity
+        ):
+            continue  # the Request asks for this subject
+        threshold = (
+            settings.feedback_video_similarity
+            if f.kind == VIDEO
+            else settings.feedback_subject_similarity
+        )
+        what = f"“{f.label}”" if f.kind == VIDEO else f"the subject “{f.label}”"
+        for i, similarity in enumerate(similarities @ vector):
+            if similarity < threshold:
+                continue
+            if f.positive:
+                if up[i] is None:
+                    boost[i] = settings.feedback_positive_boost
+                    up[i] = f"like {what}, which you said you liked"
+            else:
+                amount = (
+                    settings.feedback_video_penalty
+                    if f.kind == VIDEO
+                    else settings.feedback_subject_penalty
+                )
+                if amount > penalty[i]:
+                    penalty[i] = amount
+                    down[i] = (
+                        f"like {what}, which you didn't want"
+                        if f.kind == VIDEO
+                        else f"about {what}, which you wanted less of"
+                    )
+    said = [
+        [*([f"ranked higher: {u}"] if u else []), *([f"ranked lower: {d}"] if d else [])]
+        for u, d in zip(up, down, strict=True)
+    ]
+    return boost - penalty, said
 
 
 def _pick(
@@ -393,6 +511,7 @@ def _reason(
             parts.append(f"Only loosely like what you watch (nearest: “{nearest.title}”)")
         if scored.favourite[i]:
             parts.append(f"{candidate.video.channel} is one of your top channels")
+        parts.extend(scored.feedback[i])
     if new:
         parts.append("a channel you have never watched")
     sources = ", ".join(f"{name} #{place + 1}" for name, place in candidate.places.items())
