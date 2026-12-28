@@ -1385,9 +1385,12 @@ def candidate_gatherer(
                 )
         candidates = [Candidate(d, places[d.id], v) for d, v in zip(videos, vectors, strict=True)]
         fit = _with_vectors(request, targeted)
-        in_order = "Listed in YouTube's order" + (
-            ", those fitting the Request first." if fit_known(candidates, fit) else "."
-        )
+        by_views = request is not None and request.popular
+        in_order = (
+            "Listed by view count, then in YouTube's order"
+            if by_views
+            else "Listed in YouTube's order"
+        ) + (", those fitting the Request first." if fit_known(candidates, fit) else ".")
         notices.extend(f"{why} {in_order}" for why in unranked)
         by_taste = bool(current.videos) and all(v is not None for v in vectors)
         if given.steering and videos and not by_taste:

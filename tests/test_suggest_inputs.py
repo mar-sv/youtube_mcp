@@ -365,8 +365,15 @@ async def test_popular_orders_by_views_even_without_the_embedder(
     embedder.error = EmbedderUnavailable("The embedding model could not be loaded.")
     async with Client(make_server(FakeDataApi([few, many]), suggest=ON)) as c:
         found = await suggest(c, popular=True)
+        plain = await suggest(c)
 
     assert ids(found) == ["many0000001", "few00000001"]
+    assert "Listed by view count, then in YouTube's order." in found["notice"]
+    assert "Listed in YouTube's order" not in found["notice"]
+    for item in found["items"]:
+        assert "Sorted by view count, then YouTube's order (not ranked by taste)" in item["reason"]
+    assert "Listed in YouTube's order." in plain["notice"]
+    assert "view count" not in plain["items"][0]["reason"]
 
 
 def cache_uncounted(path: Path, *videos: VideoDetails) -> None:
