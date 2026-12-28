@@ -815,7 +815,8 @@ def _reason(
     if fits is not None:
         parts.append("Fits your Request" if fits else "Doesn't fit your Request; fills the list")
     if scored is None:
-        parts.append("YouTube's order (not ranked by taste)")
+        by_views = "Sorted by view count, then " if popular else ""
+        parts.append(f"{by_views}YouTube's order (not ranked by taste)")
     else:
         parts.append(_closeness(scored, i, settings))
         if scored.favourite[i] and scored.familiarity != NEW:

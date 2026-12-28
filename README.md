@@ -108,8 +108,9 @@ Claude translates what you ask into the tool's inputs (the tool description tell
   never filled with older ones: it can hold fewer than 10.
 - `popular`: adds up to 0.1 by view count, log-scaled (10 million views or more get it all),
   so the biggest video doesn't always win. Without the embedding model (YouTube's order),
-  Candidates are instead sorted by view count, fit first. View counts come with the video details; details
-  cached before view counts were fetched are fetched again only when a call with `popular`
+  Candidates are instead sorted by view count, fit first; views stop counting above
+  `popular_views` (10 million), and ties fall back to YouTube's order. View counts come with
+  the video details; details cached before view counts were fetched are fetched again only when a call with `popular`
   needs them (as for publish dates: never all at once, and a failed refetch serves the cache).
 
 Candidates that fit come first, ordered by taste (or by the familiarity); the rest only fill
@@ -123,9 +124,9 @@ past the channel limit. If a search fails (quota used up, no key), it is named i
 the other sources and searches still answer.
 
 The list is varied: at most 2 per channel, at most 3 per Theme (no Theme limit with a
-Request or searches), and 2 slots for channels you have never watched; a limit is lifted only when 10
-can't be filled otherwise. If the embedding model
-is unavailable, Candidates come in YouTube's order, with a notice. The tool description tells
+Request or searches), and 2 slots for channels you have never watched; a limit is lifted only
+when 10 can't be filled otherwise. If the embedding model is unavailable, Candidates come in
+YouTube's order (by view count first with `popular`), with a notice. The tool description tells
 Claude to show about 5 and apply nuances (e.g. "no race recaps") itself. Every tunable number
 is in `SuggestSettings` (`src/youtube_mcp/suggest.py`); the ranking itself (`suggest.rank`)
 does no I/O, so scripts can rerun it on stored Candidates.
@@ -134,7 +135,8 @@ A video offered on 3 different days without being watched or given Feedback **re
 left out for 30 days from its last offer, then its count starts again. Several offers on one
 local day (the zone Watch days are filed in) count as one. Resting is not a dislike: its channel
 and similar videos are unaffected. Every Suggestion returned is logged in the Store (the
-**Suggestion log**) with its Request, its place in the list and when it was offered; it stays
+**Suggestion log**) with its Request (a call with searches but no `request` is logged with
+no Request text), its place in the list and when it was offered; it stays
 local, in `~/.youtube_mcp/`, and is what the after-launch report (below) reads.
 
 **Feedback** is what you say in chat about a video, a channel or a subject ("never show this
