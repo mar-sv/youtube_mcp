@@ -1,5 +1,6 @@
 from datetime import UTC, datetime
 
+import pytest
 from fastmcp import Client, FastMCP
 
 from tests.conftest import MakeServer
@@ -201,6 +202,35 @@ async def test_items_carry_publish_date_and_a_short_description_without_links_or
     assert item["description"] == (
         "We build an async runtime from scratch, step by step. Then we look at wakers and pinning."
     )
+
+
+@pytest.mark.parametrize(
+    ("description", "short"),
+    [
+        ("A merchant ship crosses the Atlantic in winter.",) * 2,
+        ("Why your promotion depends on visibility at work.",) * 2,
+        ("How Facebook built its data centres, and what it cost.",) * 2,
+        ("The missing links in human evolution explained.",) * 2,
+        ("Instagram changed how we share photos. Here is how.",) * 2,
+        (
+            "In this video we cover async Rust in depth. If you enjoy it, please subscribe!",
+            "In this video we cover async Rust in depth.",
+        ),
+        (
+            "We bake rye bread. Follow me on Instagram for more! Find us on Discord. "
+            "Grab the merch in the shop. Links in the description.",
+            "We bake rye bread.",
+        ),
+    ],
+)
+async def test_only_promotion_is_cut_from_a_description_ordinary_text_stays(
+    make_server: MakeServer, description: str, short: str
+):
+    described = video("ccccccccccc").model_copy(update={"description": description})
+
+    result = await search(make_server(search_api(described)))
+
+    assert result["items"][0]["description"] == short
 
 
 async def test_a_long_description_is_cut_at_a_word_to_200_characters(make_server: MakeServer):

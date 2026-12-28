@@ -409,7 +409,9 @@ def create_server(
         except DataApiError as e:
             if missing:
                 raise ToolError(str(e)) from e
-            log.warning("Fetching details again for their publish date failed: %s", e)
+            (log.info if isinstance(e, ApiKeyMissing) else log.warning)(
+                "Fetching details again for their publish date failed: %s", e
+            )
             return found
         by_id = {v.id: v for v in fetched}
         gone = [found[i].model_copy(update={"published_at": None}) for i in undated - by_id.keys()]
