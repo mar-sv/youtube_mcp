@@ -23,7 +23,15 @@ from tests.fakes import (
 )
 from youtube_mcp.server import create_server, taste_from_store
 from youtube_mcp.store import Store, embedding_text
-from youtube_mcp.suggest import HOME_FEED, YOUTUBE_SEARCH, SuggestSettings, rank, up_next_source
+from youtube_mcp.suggest import (
+    CHANNEL,
+    HOME_FEED,
+    VIDEO,
+    YOUTUBE_SEARCH,
+    SuggestSettings,
+    rank,
+    up_next_source,
+)
 
 REQUEST = "trail running videos"
 
@@ -152,6 +160,29 @@ async def test_after_the_baselines_top_come_the_suggestions_suggest_videos_makes
     assert {c.video.id for c in without.candidates} == expected
 
 
+def test_feedback_in_the_live_store_hides_and_steers_what_is_collected(world: World):
+    def with_request() -> set[str]:
+        return {c.video.id for c in load_set(world.out).requests[0].candidates}
+
+    # Room for YouTube's top 5 and the ranking's first pick past them, nothing random.
+    world.collect("--per-request", "6")
+    assert "srch0000010" not in with_request()  # the search results tie on taste
+    assert "srch0000002" in with_request()
+
+    store = Store(world.live)
+    when = FakeClock()()
+    store.add_feedback(VIDEO, "srch0000002", False, "Trail marathon 2", None, None, None, when)
+    store.add_feedback(CHANNEL, "Racer 3", False, "Racer 3", None, None, None, when)
+    store.add_feedback(CHANNEL, "Racer 10", True, "Racer 10", None, None, None, when)
+    store.close()
+
+    world.collect("--per-request", "6", "--overwrite")
+
+    found = with_request()
+    assert "srch0000002" not in found and "srch0000003" not in found  # hidden
+    assert "srch0000010" in found  # steered up past the others
+
+
 def test_the_ranking_runs_again_offline_on_the_stored_set_and_frozen_store(world: World):
     world.collect()
 
@@ -266,7 +297,7 @@ def test_a_request_whose_baseline_source_fails_writes_no_set(world: World):
     with pytest.raises(SystemExit, match="YouTube search"):
         world.collect()
     assert not (world.out / "set.json").exists()
-    assert not (world.out / "store.db").exists()
+    assert not list(world.out.glob("store*.db"))
 
 
 def test_the_rating_order_is_shuffled_and_the_same_for_the_same_seed(world: World):

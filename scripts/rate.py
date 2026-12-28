@@ -24,6 +24,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from scripts.rating_set import (
     RATINGS_FILE,
+    OtherSet,
     Rating,
     Ratings,
     load_ratings,
@@ -55,9 +56,11 @@ class RatingSession:
         try:
             ratings = load_ratings(folder)
         except (ValueError, KeyError, TypeError) as e:
-            raise SystemExit(f"Can't read {folder / RATINGS_FILE} ({e}); left it as it is.") from e
+            raise SystemExit(f"Can't use {folder / RATINGS_FILE} ({e}); left it as it is.") from e
         if ratings is None:
-            ratings = Ratings(seed=secrets.randbelow(2**32), by_item={})
+            ratings = Ratings(
+                seed=secrets.randbelow(2**32), by_item={}, set_name=rating_set.store_file
+            )
             save_ratings(folder, ratings)
         self.ratings = ratings
         self.order = rating_order(rating_set, ratings.seed)
@@ -81,9 +84,19 @@ class RatingSession:
         return None
 
     def answer(self, n: int, would_watch: bool, knew: bool) -> None:
+        """Raises `OtherSet`, saving nothing, when the set was replaced since starting."""
         with self.lock:
-            self.ratings.by_item[self.order[n - 1]] = Rating(would_watch, knew, datetime.now(UTC))
-            save_ratings(self.folder, self.ratings)
+            item = self.order[n - 1]
+            before = self.ratings.by_item.get(item)
+            self.ratings.by_item[item] = Rating(would_watch, knew, datetime.now(UTC))
+            try:
+                save_ratings(self.folder, self.ratings)
+            except OtherSet:
+                if before is None:
+                    del self.ratings.by_item[item]
+                else:
+                    self.ratings.by_item[item] = before
+                raise
 
 
 def make_handler(session: RatingSession) -> type[BaseHTTPRequestHandler]:
@@ -119,7 +132,16 @@ def make_handler(session: RatingSession) -> type[BaseHTTPRequestHandler]:
             if answer is None:
                 self.send_error(HTTPStatus.BAD_REQUEST, "Unknown answer")
                 return
-            session.answer(n, answer[0], answer[1])
+            try:
+                session.answer(n, answer[0], answer[1])
+            except OtherSet:
+                self.send_error(
+                    HTTPStatus.CONFLICT,
+                    "The rating set was replaced",
+                    "The rating set was replaced since this page started, so this answer "
+                    "was not saved. Stop and restart scripts.rate to rate the new set.",
+                )
+                return
             following = session.next_unrated(after=n)
             self._redirect("/done" if following is None else f"/item/{following}")
 
