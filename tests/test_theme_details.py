@@ -131,22 +131,22 @@ async def test_groups_about_one_subject_are_merged_into_one_theme(
     assert sorted(t["videos"] for t in found["themes"]) == [5, 5, 10]
 
 
-async def test_vectors_stored_before_texts_were_recorded_are_not_redone(
+async def test_vectors_stored_before_texts_were_recorded_are_redone_as_their_title_may_have_changed(
     tmp_path: Path, make_server: MakeServer, session: FakeSession, embedder: FakeEmbedder
 ):
-    session.watch(*(entry(f"run{n:08d}", f"Trail running {n}", f"Runner {n}") for n in range(5)))
-    session.watch(entry("nochannel01", "Lonely video", ""))
-    session.like(entry("liked000001", "Loved bagels", "Baker"))  # liked, never watched
+    session.watch(entry("retitled001", "Old title", "Runner"))
     async with Client(make_server(FakeDataApi(error=ApiKeyMissing()))) as c:
         await c.call_tool("refresh", {})
-    embedded = len(embedder.embedded)
     db = sqlite3.connect(tmp_path / "youtube_mcp.db")
-    with db:  # as stored by the version before #24
+    with db:  # as stored by the version before #24, after the video was retitled
         db.execute("ALTER TABLE embeddings DROP COLUMN text")
+        db.execute("UPDATE watch_history SET title = 'New title'")
     db.close()
 
-    assert Store(tmp_path / "youtube_mcp.db").missing_embeddings(embedder.model) == []
-    assert embedded == 7
+    assert Store(tmp_path / "youtube_mcp.db").missing_embeddings(embedder.model) == [
+        ("retitled001", "New title — Runner")
+    ]
+    assert Store(tmp_path / "youtube_mcp.db").embeddings(embedder.model).keys() == {"retitled001"}
 
 
 async def test_details_cached_before_topics_existed_are_fetched_again(

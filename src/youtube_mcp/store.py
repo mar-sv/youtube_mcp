@@ -183,15 +183,9 @@ class Store:
             self._db.execute(
                 "DELETE FROM video_details WHERE json_type(details, '$.topics') IS NULL"
             )
+            # Earlier vectors' text is unknown (a video may have been retitled since): left
+            # NULL, every one is embedded again once.
             self._db.execute("ALTER TABLE embeddings ADD COLUMN text TEXT")
-            # Earlier vectors were all embedded from title and channel (`embedding_text`
-            # without details): record that, so only videos whose text changes are redone.
-            for table in ("watch_history", "liked_videos"):
-                self._db.execute(
-                    "UPDATE embeddings SET text = (SELECT CASE WHEN channel != '' "
-                    f"THEN title || ' — ' || channel ELSE title END FROM {table} t "
-                    "WHERE t.id = embeddings.video_id) WHERE text IS NULL"
-                )
 
     def cached_videos(self, ids: Iterable[str]) -> dict[str, VideoDetails]:
         """Cached details for those of `ids` that are in the cache."""
