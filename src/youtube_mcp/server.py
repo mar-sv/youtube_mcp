@@ -8,7 +8,7 @@ from concurrent.futures import FIRST_COMPLETED, Future, wait
 from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
 from itertools import batched, islice
-from typing import Annotated, NamedTuple, TypeVar
+from typing import Annotated, Literal, NamedTuple, TypeVar
 
 import numpy as np
 from fastmcp import FastMCP
@@ -39,15 +39,24 @@ from youtube_mcp.shorts import is_short
 from youtube_mcp.store import (
     BARELY_WATCHED_PERCENT,
     Store,
+    StoredFeedback,
     StoredWatch,
     Watched,
     embedded_details,
     embedding_text,
+    feedback_key,
 )
 from youtube_mcp.suggest import (
+    CHANNEL,
+    HIDDEN_CHANNELS,
+    HIDDEN_VIDEOS,
     HOME_FEED,
+    SUBJECT,
+    VIDEO,
     YOUTUBE_SEARCH,
     Candidate,
+    Feedback,
+    GivenFeedback,
     Request,
     SuggestSettings,
     Taste,
@@ -947,6 +956,9 @@ def create_server(
             store=store,
             clock=clock,
         )
+        _add_feedback_tools(
+            mcp, store=store, clock=clock, embedder=embedder, get_details=get_details
+        )
 
     runner(update_themes)
     return mcp
@@ -1057,13 +1069,15 @@ Suggestions, best first, each with a reason.
 
 Candidates come from the user's home feed, from Up next of the {seeds} latest videos they
 watched most of and, with a request, from one YouTube search for it (100 quota units).
-Seen videos and Shorts are left out; with max_minutes, so are longer videos and those of
-unknown length. With a request, Candidates that fit it come first, ordered by taste; the
-rest only fill the list. Pass the user's request in their words, but keep nuances out of
-it. The list is varied: at most {per_channel} per channel, at most {per_theme} per Theme
-(no Theme limit with a request), and {new_slots} slots for channels never watched. A video
-offered {rest_after} times without being watched rests for {rest_days} days: this is not a
-dislike, and its channel and similar videos are unaffected.
+Seen videos, Shorts, and videos and channels the user gave negative Feedback
+(give_feedback) are left out; with max_minutes, so are longer videos and those of unknown
+length. Other Feedback moves similar videos up or down. With a request, Candidates that
+fit it come first, ordered by taste; the rest only fill the list. Pass the user's request
+in their words, but keep nuances out of it. The list is varied: at most {per_channel} per
+channel, at most {per_theme} per Theme (no Theme limit with a request), and {new_slots}
+slots for channels never watched. A video offered {rest_after} times without being watched
+or given Feedback rests for {rest_days} days: this is not a dislike, and its channel and
+similar videos are unaffected.
 
 Show the user about 5 of them, picking yourself and applying any nuances they asked for
 (e.g. "no race recaps", "something recent") from titles, descriptions and publish dates;
@@ -1080,6 +1094,12 @@ class Gathered(NamedTuple):
     left_out: Counter[str]
     """How many Candidates were left out, by why."""
     notices: list[str | None]
+    feedback: list[Feedback] = []
+    """The Feedback in effect, for `suggest.rank`; the videos and channels it hides are
+    already left out."""
+    embedded_feedback: list[tuple[int, NDArray[np.float32], str]] = []
+    """(seq, vector, model) of Feedback embedded during the call, for the caller to store if
+    it owns the Store; gathering writes nothing."""
 
 
 Gather = Callable[[str | None, int | None], Gathered]
@@ -1208,8 +1228,18 @@ def candidate_gatherer(
         left_out["Seen or liked"] = len(known)
         ids = [i for i in places if i not in known and i not in linked_shorts]
         left_out["Shorts"] = sum(i not in known for i in linked_shorts)
-        rested = resting(
-            ((s.video_id, s.offered_at) for s in store.logged_suggestions(ids)), start, settings
+        given = GivenFeedback(store.feedback_in_effect())
+        # Hidden before details are fetched; `hide` repeats it for the channels below.
+        left_out[HIDDEN_VIDEOS] = sum(i in given.hidden_videos for i in ids)
+        ids = [i for i in ids if i not in given.hidden_videos]
+        rested = resting(  # offers answered by Feedback don't count
+            (
+                (s.video_id, s.offered_at)
+                for s in store.logged_suggestions(ids)
+                if s.video_id not in given.answered
+            ),
+            start,
+            settings,
         )
         ids = [i for i in ids if i not in rested]
         left_out[f"resting after {settings.rest_after_offers} offers"] = len(rested)
@@ -1231,6 +1261,8 @@ def candidate_gatherer(
                 continue
             if is_short(d.url, d.duration_seconds):
                 left_out["Shorts"] += 1
+            elif given.hides_channel(d.channel):
+                left_out[HIDDEN_CHANNELS] += 1
             elif max_minutes is not None and (
                 d.duration_seconds is None or d.duration_seconds > max_minutes * 60
             ):
@@ -1250,8 +1282,11 @@ def candidate_gatherer(
                 "being embedded)."
             )
             notices.append(f"Not ranked by taste: {why} {in_order}")
+        unembedded = given.unembedded(embedder.model)
+        embedded: list[tuple[int, NDArray[np.float32], str]] = []
         if videos and (current.videos or request is not None or always_embed):
             texts = [embedding_text(d.title, d.channel, d) for d in videos]
+            texts += [f.text or "" for f in unembedded]  # Feedback saved while unembeddable
             if request is not None:
                 texts.append(request)  # embedded with them: its similarity decides fit
             embedding = started(lambda: embedder.embed(texts))
@@ -1262,9 +1297,13 @@ def candidate_gatherer(
                         f"Not ranked by taste: embedding the Candidates took too long. {in_order}"
                     )
                 else:
-                    vectors = list(embedding.result())
-                    if request is not None:
-                        request_vector = vectors.pop()
+                    found = list(embedding.result())
+                    asked = found.pop() if request is not None else None
+                    embedded = [
+                        (f.seq, v, embedder.model)
+                        for f, v in zip(unembedded, found[len(videos) :], strict=True)
+                    ]
+                    vectors, request_vector = list(found[: len(videos)]), asked
             except EmbedderUnavailable as e:
                 log.warning("Ranking by taste skipped: %s", e)
                 notices.append(f"Not ranked by taste: {e} {in_order}")
@@ -1276,7 +1315,18 @@ def candidate_gatherer(
                 )
         candidates = [Candidate(d, places[d.id], v) for d, v in zip(videos, vectors, strict=True)]
         fit = None if request is None else Request(request, request_vector)
-        return Gathered(candidates, fit, current, left_out, notices)
+        if given.steering and videos and (not current.videos or any(v is None for v in vectors)):
+            notices.append("Feedback on similar videos and subjects isn't applied either.")
+        given = GivenFeedback(given.given, {seq: (v, m) for seq, v, m in embedded})
+        return Gathered(
+            candidates,
+            fit,
+            current,
+            left_out,
+            notices,
+            given.for_ranking(embedder.model),
+            embedded,
+        )
 
     return gather
 
@@ -1357,8 +1407,16 @@ def _add_suggest_videos(
         ] = None,
     ) -> SuggestionList:
         request = (request or "").strip() or None
-        candidates, fit, current, left_out, notices = gather(request, max_minutes)
-        ranked = rank(candidates, current, settings, fit)
+        gathered = gather(request, max_minutes)
+        notices, left_out = gathered.notices, gathered.left_out
+        ranked = rank(
+            gathered.candidates, gathered.taste, settings, gathered.request, gathered.feedback
+        )
+        try:  # Feedback saved while unembeddable, embedded now: not again next time
+            for seq, vector, model in gathered.embedded_feedback:
+                store.set_feedback_vector(seq, vector, model)
+        except Exception:
+            log.exception("Storing the vectors of Feedback failed")
         try:
             # Every returned Suggestion, shown or not, with its Request (None without one).
             store.log_suggestions([r.candidate.video.id for r in ranked], request, clock())
@@ -1377,4 +1435,214 @@ def _add_suggest_videos(
             hint=f"Left out {', '.join(counts)}." if counts else None,
             # A failed first import is reported by both refreshes: once is enough.
             notice=" ".join(n for n in dict.fromkeys(notices) if n) or None,
+        )
+
+
+FeedbackKind = Literal["video", "channel", "subject"]
+Sentiment = Literal["positive", "negative"]
+
+ONLY_WHEN_SAID = """Call it only when the user actually says it in the chat; never infer
+Feedback from what they watch, skip or ignore, or from their taste."""
+
+GIVE_FEEDBACK_DESCRIPTION = f"""Save Feedback the user gives on a video, a channel or a
+subject, positive or negative, for suggest_videos. {ONLY_WHEN_SAID}
+
+Effects on suggest_videos:
+- video, negative ("never show this video"): never suggested again; very similar videos
+  rank a bit lower.
+- channel, negative ("never show this channel"): none of its videos is suggested again.
+- subject, negative ("less of this subject"): videos about it rank lower but still appear;
+  ignored when the request itself asks for that subject.
+- positive ("I liked that", "more like this"): similar videos (or the channel's) rank a
+  bit higher.
+Feedback on a target replaces earlier Feedback on it until undone. It never changes the
+taste profile, the Watch history or Themes. undo_feedback takes it back."""
+
+UNDO_FEEDBACK_DESCRIPTION = f"""Undo Feedback saved with give_feedback, e.g. after a slip
+or a change of mind: suggestions behave again as before it, and earlier Feedback on the
+same target takes effect again. Give kind and target to undo the Feedback on that target;
+leave both out to undo the latest Feedback in effect. {ONLY_WHEN_SAID}"""
+
+
+class FeedbackItem(BaseModel):
+    kind: FeedbackKind
+    target: str = Field(description="Video ID, channel name or subject.")
+    sentiment: Sentiment
+    label: str = Field(description="The video's title, the channel or the subject.")
+    given_at: datetime
+
+
+class FeedbackSaved(BaseModel):
+    feedback: FeedbackItem
+    effect: str = Field(description="What it changes in suggest_videos.")
+    notice: str | None = Field(None, description="Set when part of the effect is missing.")
+
+
+class FeedbackUndone(BaseModel):
+    undone: FeedbackItem
+    in_effect: FeedbackItem | None = Field(
+        description="Earlier Feedback on the same target, in effect again; null if none."
+    )
+
+
+def _item(f: StoredFeedback) -> FeedbackItem:
+    return FeedbackItem.model_validate(
+        {
+            "kind": f.kind,
+            "target": f.target,
+            "sentiment": "positive" if f.positive else "negative",
+            "label": f.label,
+            "given_at": f.given_at,
+        }
+    )
+
+
+_EFFECTS = {
+    (VIDEO, False): "Never suggested again; very similar videos rank a bit lower.",
+    (CHANNEL, False): "None of its videos is suggested again.",
+    (SUBJECT, False): (
+        "Videos about it rank lower but still appear; ignored when a request asks for it."
+    ),
+    (VIDEO, True): "Similar videos rank a bit higher.",
+    (CHANNEL, True): "Its videos rank a bit higher.",
+    (SUBJECT, True): "Videos about it rank a bit higher.",
+}
+
+
+def _add_feedback_tools(
+    mcp: FastMCP,
+    *,
+    store: Store,
+    clock: Clock,
+    embedder: Embedder,
+    get_details: Callable[[list[str]], dict[str, VideoDetails]],
+) -> None:
+    """Register give_feedback and undo_feedback. Feedback lives in its own table: it never
+    touches the Taste signals, their vectors or Themes (ADR 0005)."""
+
+    def target_of(kind: str, target: str) -> str:
+        target = target.strip()
+        if not target:
+            raise ToolError("target is empty: give a video ID or URL, a channel or a subject.")
+        return _require_video_id(target) if kind == VIDEO else target
+
+    def same(f: StoredFeedback, kind: str, target: str) -> bool:
+        return f.kind == kind and feedback_key(kind, f.target) == feedback_key(kind, target)
+
+    @mcp.tool(
+        description=GIVE_FEEDBACK_DESCRIPTION,
+        annotations=ToolAnnotations(
+            title="Give Feedback",
+            read_only_hint=False,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=False,
+        ),
+    )
+    def give_feedback(
+        kind: Annotated[FeedbackKind, Field(description="What the Feedback is about.")],
+        target: Annotated[
+            str,
+            Field(
+                description=(
+                    "video: its ID or URL. channel: its name as Suggestions show it. "
+                    "subject: the user's words, e.g. 'race recaps'."
+                ),
+                max_length=200,
+            ),
+        ],
+        sentiment: Annotated[Sentiment, Field(description="What the user said.")],
+    ) -> FeedbackSaved:
+        target = target_of(kind, target)
+        positive = sentiment == "positive"
+        current = next((f for f in store.feedback_in_effect() if same(f, kind, target)), None)
+        if current is not None and current.positive == positive:
+            return FeedbackSaved(
+                feedback=_item(current),
+                effect="Already saved. " + _EFFECTS[(kind, positive)],
+                notice=None,
+            )
+        notices: list[str] = []
+        label, text = target, None
+        if kind == VIDEO:
+            try:
+                details = get_details([target]).get(target)
+            except ToolError as e:
+                details = None
+                notices.append(f"Its details couldn't be fetched ({e}).")
+            if details is None:
+                notices.append("Similar videos are unaffected: only this video is.")
+            else:
+                label = details.title
+                text = embedding_text(details.title, details.channel, details)
+        elif kind == CHANNEL:
+            stored = store.channel_name(target)
+            if stored is None:
+                notices.append(
+                    f"No stored video is from a channel named {target!r}; it is matched by "
+                    "that name, case ignored."
+                )
+            label = target = stored or target
+        else:
+            text = target
+        vector, model = None, None
+        if text is not None:
+            try:
+                vector, model = embedder.embed([text])[0], embedder.model
+            except EmbedderUnavailable as e:
+                log.warning("Embedding Feedback skipped: %s", e)
+                notices.append(
+                    f"Saved, but similar videos are affected only once the embedding model "
+                    f"works again: {e}"
+                )
+            except Exception:
+                log.exception("Embedding Feedback failed")
+                notices.append(
+                    "Saved, but embedding it failed unexpectedly (see the server log); similar "
+                    "videos are affected once a later suggest_videos call embeds it."
+                )
+        saved = store.add_feedback(kind, target, positive, label, text, vector, model, clock())
+        return FeedbackSaved(
+            feedback=_item(saved),
+            effect=_EFFECTS[(kind, positive)],
+            notice=" ".join(notices) or None,
+        )
+
+    @mcp.tool(
+        description=UNDO_FEEDBACK_DESCRIPTION,
+        annotations=ToolAnnotations(
+            title="Undo Feedback",
+            read_only_hint=False,
+            destructive_hint=True,
+            idempotent_hint=False,
+            open_world_hint=False,
+        ),
+    )
+    def undo_feedback(
+        kind: Annotated[
+            FeedbackKind | None,
+            Field(description="What the Feedback to undo is about; give with target."),
+        ] = None,
+        target: Annotated[
+            str | None,
+            Field(description="As given to give_feedback; give with kind.", max_length=200),
+        ] = None,
+    ) -> FeedbackUndone:
+        if (kind is None) != (target is None):
+            raise ToolError("Give both kind and target, or neither to undo the latest Feedback.")
+        in_effect = store.feedback_in_effect()
+        if kind is not None and target is not None:
+            wanted = target_of(kind, target)
+            found = [f for f in in_effect if same(f, kind, wanted)]
+            if not found:
+                raise ToolError(f"No {kind} Feedback on {wanted!r} is in effect.")
+        elif not (found := in_effect):
+            raise ToolError("No Feedback is in effect.")
+        undone = max(found, key=lambda f: f.seq)
+        store.undo_feedback(undone.seq, clock())
+        again = next(
+            (f for f in store.feedback_in_effect() if same(f, undone.kind, undone.target)), None
+        )
+        return FeedbackUndone(
+            undone=_item(undone), in_effect=None if again is None else _item(again)
         )

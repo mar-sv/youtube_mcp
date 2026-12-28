@@ -216,7 +216,7 @@ def pick(
     if any(c.vector is None for c in candidates) or (request and request.vector is None):
         raise SystemExit(f"Embedding failed for {text or 'no Request'}: {notice}")
     chosen = dict.fromkeys(c.video.id for c in in_baseline[:baseline_size])
-    for r in rank(candidates, gathered.taste, SETTINGS, request):
+    for r in rank(candidates, gathered.taste, SETTINGS, request, gathered.feedback):
         if len(chosen) >= size:
             break
         chosen.setdefault(r.candidate.video.id)

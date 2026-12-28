@@ -25,6 +25,8 @@ There is no other auth: make the path a long random secret, e.g. `/mcp-$(openssl
 | `get_liked(limit=10)` | Your Liked videos, most recently liked first, Shorts left out. Works offline from the Store. |
 | `refresh()` | Fetch new Watch history entries and replace the stored Liked videos with the current ones now (videos no longer liked are dropped). Tools that read your Taste signals already do this when they are over an hour old. |
 | `suggest_videos(request?, max_minutes?)` | **Off by default**; set `YOUTUBE_MCP_SUGGESTIONS=1` in the server's `env` to turn it on. 10 Suggestions ranked by your taste and, with a Request (e.g. "nice running videos"), by fit to it, each with a reason (see below). |
+| `give_feedback(kind, target, sentiment)` | **With `suggest_videos` only.** Saves Feedback you give in chat on a video, channel or subject, positive or negative (see below). Claude is told to call it only when you say it. |
+| `undo_feedback(kind?, target?)` | **With `suggest_videos` only.** Undoes Feedback on a target, or the latest one; suggestions behave as before it. |
 
 `search_youtube`, `get_up_next` and `get_home_feed` list each video's ID, title, channel,
 duration, URL, publish date (`published_on`) and a short description: the first 200 characters
@@ -79,8 +81,8 @@ takes longer): a Taste signal refresh still running after 10 seconds is left to 
 stored data serves; a source that fails or hasn't answered by 25 seconds is
 skipped; Candidates whose details are still missing at 30 seconds are left out; and if
 embedding them isn't done by then, they come in YouTube's order. Each is named in the
-`notice`; the call fails only when no source answers. Seen and Liked videos and
-Shorts are left out; with `max_minutes`, so are longer videos and those of unknown length.
+`notice`; the call fails only when no source answers. Seen and Liked videos,
+Shorts, and videos and channels given negative Feedback (below) are left out; with `max_minutes`, so are longer videos and those of unknown length.
 
 Each Candidate is embedded like a Taste signal and scored by its similarity to the nearest
 videos you watched most of or liked, recent ones counting more (Barely watched ones don't
@@ -100,6 +102,26 @@ Claude to show about 5 and apply nuances (e.g. "no race recaps") itself. Every t
 is in `SuggestSettings` (`src/youtube_mcp/suggest.py`); the ranking itself (`suggest.rank`)
 does no I/O, so scripts can rerun it on stored Candidates.
 
+**Feedback** is what you say in chat about a video, a channel or a subject ("never show this
+channel", "less race recaps", "loved that one"). `give_feedback` saves it in the Store with
+when it was given; nothing is inferred from what you watch or skip. Effects on
+`suggest_videos`:
+
+- Video, negative: never suggested again; very similar videos (similarity 0.75 or more) rank a
+  bit lower.
+- Channel, negative: none of its videos is suggested again. Channels are matched by the name the
+  Store has (case ignored).
+- Subject, negative: videos about it (similarity 0.5 or more) rank lower but still appear. It is
+  ignored when the Request itself asks for that subject (Request similarity 0.5 or more).
+- Positive: similar videos, or the channel's videos, rank a bit higher.
+
+New Feedback on a target replaces the earlier one; `undo_feedback` takes it back, and the
+earlier one, if any, applies again. A video given Feedback never rests (its offers count again
+once the Feedback is undone). Feedback never changes the taste profile, the Watch history, Themes
+or their vectors. Videos and subjects are embedded when saved; if the embedding model is
+unavailable then, they are saved anyway, with a notice, and embedded by a later
+`suggest_videos` call. Similarity effects apply only when the list is ranked by taste.
+
 ### Blind rating set (measuring `suggest_videos`)
 
 Two scripts build the blind rating test of ADR 0005. Everything they write stays in
@@ -109,8 +131,8 @@ Two scripts build the blind rating test of ADR 0005. Everything they write stays
    them; a line with just `-` means no Request; blank lines and `#` lines are ignored.
 2. Collect: `uv run python -m scripts.collect_rating_set`. For each Request it gathers
    Candidates exactly as `suggest_videos` does (home feed, Up next, one YouTube search per
-   Request: 100 quota units each; Seen and Liked videos, Shorts and resting videos left
-   out) and keeps about 20: YouTube's own top 5 (home feed without a Request, search with
+   Request: 100 quota units each; Seen and Liked videos, Shorts, resting videos and those
+   hidden by Feedback left out) and keeps about 20: YouTube's own top 5 (home feed without a Request, search with
    one), the current ranking's picks, then random others. It stores their details,
    sources and vectors in `set.json`, and a frozen copy of the Store as
    `store-<token>.db`, named in `set.json`. The live Store is only read, through a
