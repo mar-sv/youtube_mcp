@@ -127,7 +127,9 @@ Two scripts build the blind rating test of ADR 0005. Everything they write stays
    ← and → move between items. Each answer is saved at once to `ratings.json`; stop
    whenever you like (Ctrl+C), and the next start continues where you stopped, in the same
    order. To change an answer, go back to it and answer again. The page listens on
-   127.0.0.1 only; without `--port` it picks a free port.
+   127.0.0.1 only; without `--port` it picks a free port. `ratings.json` names the set it
+   rates: Ratings of another set (or naming none) are refused and left as they are, and a
+   page left running while `--overwrite` replaced its set saves nothing more; restart it.
 
 From your phone or laptop when the scripts run on another machine (e.g. the VM), use an
 SSH tunnel instead of opening the port: `ssh -L 8765:127.0.0.1:8765 user@vm`, start

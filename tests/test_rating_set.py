@@ -266,7 +266,7 @@ def test_a_request_whose_baseline_source_fails_writes_no_set(world: World):
     with pytest.raises(SystemExit, match="YouTube search"):
         world.collect()
     assert not (world.out / "set.json").exists()
-    assert not (world.out / "store.db").exists()
+    assert not list(world.out.glob("store*.db"))
 
 
 def test_the_rating_order_is_shuffled_and_the_same_for_the_same_seed(world: World):

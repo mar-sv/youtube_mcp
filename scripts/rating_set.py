@@ -11,7 +11,8 @@ so never inside the repo) holding:
   was collected, so that later watches can't leak into a replay (`frozen_store`). Each set
   has its own name, so a new set replaces an old one by replacing `set.json` alone.
 - `ratings.json`: the Ratings, kept apart from the set so that nothing reading the set
-  sees them (`load_ratings`), with the seed of the shuffled rating order.
+  sees them (`load_ratings`), with the seed of the shuffled rating order and the name of
+  the set they rate; Ratings of any other set are neither read nor saved there.
 - `backup-<time>/`: a set replaced with `--overwrite`, with its frozen Store and Ratings;
   a set folder in its own right.
 
@@ -93,6 +94,14 @@ class Ratings:
     """Seeds the shuffled rating order (`rating_order`)."""
     by_item: dict[tuple[str, str], Rating]
     """By (Request id, video id)."""
+    set_name: str
+    """The set they rate: its frozen Store's name (`store_file`), unique to each set.
+    Request ids repeat across sets, so Ratings are only ever read or saved beside the set
+    they name."""
+
+
+class OtherSet(ValueError):
+    """Ratings that don't name the set in the folder."""
 
 
 def load_set(folder: Path) -> RatingSet:
@@ -164,14 +173,22 @@ def store_file(folder: Path) -> str:
 
 
 def load_ratings(folder: Path) -> Ratings | None:
-    """The Ratings, or None before rating started."""
+    """The Ratings of the set in `folder`, or None before rating started. Raises
+    `OtherSet` for Ratings naming another set, or none (written before Ratings named
+    their set: there is no telling which set they rate)."""
     path = folder / RATINGS_FILE
     if not path.exists():
         return None
     data = json.loads(path.read_text(encoding="utf-8"))
     if data.get("format") != FORMAT:
         raise ValueError(f"{path}: unknown format {data.get('format')!r}")
+    name = data.get("set")
+    if name is None:
+        raise OtherSet(f"{path}: these Ratings name no set, so they may rate another one")
+    if name != store_file(folder):
+        raise OtherSet(f"{path}: these Ratings are of another set ({name})")
     return Ratings(
+        set_name=name,
         seed=data["seed"],
         by_item={
             (r["request"], r["video"]): Rating(
@@ -183,8 +200,13 @@ def load_ratings(folder: Path) -> Ratings | None:
 
 
 def save_ratings(folder: Path, ratings: Ratings) -> None:
+    """Raises `OtherSet`, saving nothing, when `folder` now holds another set than the one
+    the Ratings rate (e.g. replaced while a rating page was running)."""
+    if ratings.set_name != store_file(folder):
+        raise OtherSet(f"{folder} now holds another set than the one being rated")
     data: dict[str, Any] = {
         "format": FORMAT,
+        "set": ratings.set_name,
         "seed": ratings.seed,
         "ratings": [
             {
