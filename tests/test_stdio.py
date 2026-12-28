@@ -42,7 +42,11 @@ TOOLS = {
 
 @pytest.mark.parametrize(
     ("suggestions", "expected"),
-    [(None, TOOLS), ("0", TOOLS), ("1", TOOLS | {"suggest_videos"})],
+    [
+        (None, TOOLS),
+        ("0", TOOLS),
+        ("1", TOOLS | {"suggest_videos", "give_feedback", "undo_feedback"}),
+    ],
 )
 def test_stdout_is_pure_json_rpc_and_lists_tools(
     tmp_path: Path, suggestions: str | None, expected: set[str]
