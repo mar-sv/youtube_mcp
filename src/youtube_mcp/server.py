@@ -1146,6 +1146,23 @@ def candidate_gatherer(
         threading.Thread(target=run, name="youtube-mcp-suggest", daemon=True).start()
         return future
 
+    def given_up(future: Future, what: str, expected: tuple[type[Exception], ...]) -> None:
+        """Log `future`'s exception if its job fails after the call stopped waiting for it:
+        nobody reads the result then. `expected` errors get the level they get on time."""
+
+        def report(done: Future) -> None:
+            e = done.exception()
+            if e is None:
+                return
+            if isinstance(e, expected):
+                (log.info if isinstance(e, ApiKeyMissing) else log.warning)(
+                    "%s failed after the time limit: %s", what, e
+                )
+            else:
+                log.error("%s failed unexpectedly after the time limit", what, exc_info=e)
+
+        future.add_done_callback(report)
+
     def wait_until(deadline: datetime, futures: Iterable[Future]) -> None:
         """Wait until every one of `futures` is done or `deadline` passes on the clock; at
         least one poll, so that a quick job started just past the deadline still counts."""
@@ -1175,6 +1192,11 @@ def candidate_gatherer(
         skipped: list[str] = []
         for name, future in futures.items():
             if not future.done():
+                given_up(
+                    future,
+                    f"Suggestion source {name}",
+                    (SessionUnavailable, UpNextUnavailable, DataApiError),
+                )
                 skipped.append(f"{name} (no answer in time)")
                 continue
             try:
@@ -1257,6 +1279,7 @@ def candidate_gatherer(
             if fetching.done():
                 details = fetching.result()  # a Data API error with nothing cached raises
             else:
+                given_up(fetching, "Fetching the details of Candidates", (DataApiError,))
                 details = store.cached_videos(ids)  # those cached before or by now
                 if late := sum(i not in details for i in ids):
                     notices.append(
@@ -1298,6 +1321,7 @@ def candidate_gatherer(
             wait_until(end, [embedding])
             try:
                 if not embedding.done():
+                    given_up(embedding, "Embedding Candidates", (EmbedderUnavailable,))
                     unranked.append("Not ranked by taste: embedding the Candidates took too long.")
                 else:
                     found = list(embedding.result())
