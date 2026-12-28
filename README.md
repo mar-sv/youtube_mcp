@@ -102,7 +102,7 @@ does no I/O, so scripts can rerun it on stored Candidates.
 
 ### Blind rating set (measuring `suggest_videos`)
 
-Two scripts build the blind rating test of ADR 0005. Everything they write stays in
+Two scripts build the blind rating test of ADR 0005 and a third scores it. Everything they write stays in
 `~/.youtube_mcp/rating_set/` (they refuse a folder inside the repo): it is personal data.
 
 1. Write your Requests to `~/.youtube_mcp/rating_requests.txt`, one per line, e.g. 6 of
@@ -130,6 +130,25 @@ Two scripts build the blind rating test of ADR 0005. Everything they write stays
    127.0.0.1 only; without `--port` it picks a free port. `ratings.json` names the set it
    rates: Ratings of another set (or naming none) are refused and left as they are, and a
    page left running while `--overwrite` replaced its set saves nothing more; restart it.
+
+4. Replay: `uv run python -m scripts.replay`. Offline and without quota, it reruns the
+   server's ranking (`suggest.rank`, with the Taste of the frozen Store) on each Request's
+   Candidates and counts Finds (would watch, didn't know) in its top 5, against YouTube's
+   top 5 (home feed without a Request, search with one). For each Request the settings are
+   tuned on the other Requests only, then tested on it: the most Finds over those, then
+   the fewest unrated picks, then the earliest in a fixed grid that starts at the server's
+   settings (729 combinations of `favourite_channel_boost` 0/0.05/0.1, `source_boost`
+   0/0.03/0.06, `neighbours` 1/5/20, `recency_half_life` 100/250/1000, `request_fit`
+   0.3/0.4/0.5, `search_fit` 0.2/0.4/0.6). Variety limits are those of the server: a
+   top 5 is the first 5 `rank` returns. It prints Finds per Request with the settings it
+   was tested with, the total, the verdict and the settings tuned on all Requests. PASS
+   takes at least 5 more Finds than YouTube's order over the 30 held-out picks.
+   **Limit:** the set holds only YouTube's top 5, the ranking's picks at collection and a
+   random sample, so other settings are scored only within that pool. Candidates in a
+   top 5 without a Rating are listed (as items of the rating page), never counted as
+   Finds or misses: the verdict is PASS or FAIL only if it holds however they are rated,
+   else UNDECIDED. Same set, same result. It prints no Request or title unless you pass
+   `--show-text`. Exit status 0 only on PASS.
 
 From your phone or laptop when the scripts run on another machine (e.g. the VM), use an
 SSH tunnel instead of opening the port: `ssh -L 8765:127.0.0.1:8765 user@vm`, start
