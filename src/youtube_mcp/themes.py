@@ -100,11 +100,18 @@ class Signal:
 def themes(signals: Sequence[Signal], vectors: Mapping[str, NDArray[np.float32]]) -> list[Theme]:
     """The top Themes among `signals`, best first. Barely watched entries and signals
     without a vector don't count; videos that fit no group are left out."""
+    return [theme for theme, _ in themes_with_members(signals, vectors)]
+
+
+def themes_with_members(
+    signals: Sequence[Signal], vectors: Mapping[str, NDArray[np.float32]]
+) -> list[tuple[Theme, list[str]]]:
+    """`themes`, each with the ids of all its videos (e.g. to place other videos in it)."""
     by_id = _counted(signals, vectors)
     ranked = _ranked_groups(by_id, vectors)[:TOP_THEMES]
     words = {i: _keywords_of(sigs[0].video) for i, sigs in by_id.items()}
     overall = Counter(w for ws in words.values() for w in ws)
-    return [_theme([by_id[i] for i in g], words, overall, len(by_id)) for g in ranked]
+    return [(_theme([by_id[i] for i in g], words, overall, len(by_id)), g) for g in ranked]
 
 
 def theme_members(

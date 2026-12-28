@@ -10,6 +10,7 @@ from youtube_mcp.embedder import Embedder, Runner
 from youtube_mcp.server import Clock, create_server
 from youtube_mcp.session import YouTubeSession
 from youtube_mcp.store import Store
+from youtube_mcp.suggest import SuggestSettings
 
 MakeServer = Callable[..., FastMCP]
 
@@ -44,6 +45,7 @@ def make_server(
         clock_: Clock = clock,
         embedder_: Embedder = embedder,
         runner: Runner = run_now,
+        suggest: SuggestSettings | None = None,
     ) -> FastMCP:
         return create_server(
             store=Store(tmp_path / "youtube_mcp.db"),
@@ -52,6 +54,7 @@ def make_server(
             clock=clock_,
             embedder=embedder_,
             runner=runner,
+            suggest=suggest,
         )
 
     return make

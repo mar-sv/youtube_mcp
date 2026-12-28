@@ -2,15 +2,19 @@
 
 import logging
 import threading
+from collections import Counter
 from collections.abc import Callable
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
 from itertools import batched, islice
 from typing import Annotated
 
+import numpy as np
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
+from numpy.typing import NDArray
 from pydantic import BaseModel, Field
 
 from youtube_mcp.data_api import (
@@ -24,7 +28,13 @@ from youtube_mcp.data_api import (
 from youtube_mcp.descriptions import SHORT_DESCRIPTION, short_description
 from youtube_mcp.embedder import Embedder, EmbedderUnavailable, Runner
 from youtube_mcp.semantic import VectorIndex
-from youtube_mcp.session import HistoryEntry, SessionExpired, SessionUnavailable, YouTubeSession
+from youtube_mcp.session import (
+    HistoryEntry,
+    SessionExpired,
+    SessionUnavailable,
+    UpNextUnavailable,
+    YouTubeSession,
+)
 from youtube_mcp.shorts import is_short
 from youtube_mcp.store import (
     BARELY_WATCHED_PERCENT,
@@ -32,9 +42,20 @@ from youtube_mcp.store import (
     StoredWatch,
     Watched,
     embedded_details,
+    embedding_text,
 )
-from youtube_mcp.taste import TasteProfile, taste_profile
-from youtube_mcp.themes import Theme
+from youtube_mcp.suggest import (
+    HOME_FEED,
+    Candidate,
+    SuggestSettings,
+    Taste,
+    build_taste,
+    rank,
+    up_next_source,
+    watched_most_of,
+)
+from youtube_mcp.taste import TasteProfile, taste_profile, taste_signals
+from youtube_mcp.themes import Theme, themes_with_members
 from youtube_mcp.video_ids import parse_video_id
 
 Clock = Callable[[], datetime]
@@ -117,6 +138,24 @@ class UpNextList(VideoList):
         description=(
             "Set when YouTube's Up next could not be read; the items then come from a YouTube "
             "search for the video's title and channel instead."
+        ),
+    )
+
+
+class Suggestion(VideoItem):
+    reason: str = Field(
+        description="Why it was suggested: what ranked it, and where YouTube listed it."
+    )
+
+
+class SuggestionList(BaseModel):
+    items: list[Suggestion] = Field(description="Best first.")
+    hint: str | None = Field(None, description="Set when Candidates were left out.")
+    notice: str | None = Field(
+        None,
+        description=(
+            "Set when a source was skipped (failed or too slow), when the list is not ranked "
+            "by taste, or when the Taste signals could not be refreshed."
         ),
     )
 
@@ -215,17 +254,19 @@ def create_server(
     clock: Clock,
     embedder: Embedder,
     runner: Runner,
+    suggest: SuggestSettings | None = None,
 ) -> FastMCP:
     """Build the server. `runner` runs embedding of Taste signals, then building Themes,
-    in the background: once now, and after each successful refresh."""
+    in the background: once now, and after each successful refresh. `suggest_videos`
+    exists only when `suggest` gives its settings."""
     mcp = FastMCP("youtube-mcp", mask_error_details=True)
     refresh_lock = threading.Lock()  # one refresh at a time; FastMCP runs tools in threads
     embed_lock = threading.Lock()  # one background job (embedding, then Themes) at a time
     profile_lock = threading.Lock()
     # Store revision, profile without Themes (channels only)
     profile_cache: tuple[int, TasteProfile] | None = None
-    # Store revision they were built at, Themes; None until first built
-    themes_cache: tuple[int, list[Theme]] | None = None
+    # Store revision they were built at, Themes, their centroids; None until first built
+    themes_cache: tuple[int, list[Theme], list[NDArray[np.float32]]] | None = None
     unavailable: str | None = None  # why the Embedder failed in the last embedding run
     search_lock = threading.Lock()
     # Store revision, Watch history by id, its vectors (None while still being built)
@@ -284,14 +325,16 @@ def create_server(
         if themes_cache is not None and themes_cache[0] == revision:
             return
         try:
-            built = taste_profile(
-                store.all_watched(), store.all_liked(), store.embeddings(embedder.model)
-            ).themes
+            vectors = store.embeddings(embedder.model)
+            built = themes_with_members(
+                taste_signals(store.all_watched(), store.all_liked()), vectors
+            )
+            centroids = [np.mean([vectors[i] for i in ids], axis=0) for _, ids in built]
         except Exception:
             log.exception("Building Themes failed")
             return
         with profile_lock:
-            themes_cache = (revision, built)
+            themes_cache = (revision, [t for t, _ in built], centroids)
 
     failure: tuple[datetime, str] | None = None  # last failed automatic refresh: when, notice
 
@@ -889,6 +932,46 @@ def create_server(
         found.notice = " ".join(n for n in notices if n) or None
         return found
 
+    taste_lock = threading.Lock()
+    # Store revision and Themes cache it was built from, Taste
+    taste_cache: tuple[int, object, Taste] | None = None
+
+    def current_taste(settings: SuggestSettings) -> Taste:
+        nonlocal taste_cache
+        with profile_lock:
+            built = themes_cache
+        with taste_lock:
+            revision = store.revision
+            if taste_cache is None or taste_cache[0] != revision or taste_cache[1] is not built:
+                watched, liked = store.all_watched(), store.all_liked()
+                taste_cache = (
+                    revision,
+                    built,
+                    build_taste(
+                        watched,
+                        liked,
+                        store.embeddings(embedder.model),
+                        [c.channel for c in taste_profile(watched, liked, None).channels],
+                        built[2] if built else [],
+                        settings,
+                    ),
+                )
+            return taste_cache[2]
+
+    if suggest is not None:
+        _add_suggest_videos(
+            mcp,
+            suggest,
+            store=store,
+            session=session,
+            clock=clock,
+            embedder=embedder,
+            refresh_if_stale=refresh_if_stale,
+            get_details=get_details,
+            taste=lambda: current_taste(suggest),
+            embedder_unavailable=lambda: unavailable,
+        )
+
     runner(update_themes)
     return mcp
 
@@ -931,3 +1014,181 @@ def _later_day(entry: HistoryEntry, stored: StoredWatch) -> bool:
     """
     day, stored_day = entry.watch_day, stored.watched_on
     return day is not None and (stored_day is None or day > stored_day)
+
+
+SUGGEST_DESCRIPTION = """Suggest videos the user hasn't seen, ranked by their taste: {count}
+Suggestions, best first, each with a reason.
+
+Candidates come from the user's home feed and from Up next of the {seeds} latest videos
+they watched most of. Seen videos and Shorts are left out; with max_minutes, so are longer
+videos and those of unknown length. The list is varied: at most {per_channel} per channel,
+at most {per_theme} per Theme, and {new_slots} slots for channels never watched.
+
+Show the user about 5 of them, picking yourself and applying any nuances they asked for
+(e.g. "no race recaps", "something recent") from titles, descriptions and publish dates;
+mention a reason when it helps. Takes up to about {seconds} seconds."""
+
+
+def _add_suggest_videos(
+    mcp: FastMCP,
+    settings: SuggestSettings,
+    *,
+    store: Store,
+    session: YouTubeSession,
+    clock: Clock,
+    embedder: Embedder,
+    refresh_if_stale: Callable[[], str | None],
+    get_details: Callable[[list[str]], dict[str, VideoDetails]],
+    taste: Callable[[], Taste],
+    embedder_unavailable: Callable[[], str | None],
+) -> None:
+    """Register suggest_videos: gather Candidates (I/O), then `suggest.rank` (pure)."""
+
+    def read_sources(seeds: list[Watched]) -> tuple[dict[str, list[tuple[str, bool]]], list[str]]:
+        """Each source's (video id, linked as a Short) list, best first, read in parallel,
+        with why each skipped source was skipped. Sources unanswered by the time limit
+        are skipped; their threads are left to finish on their own."""
+
+        def home() -> list[tuple[str, bool]]:
+            with closing(session.home_feed()) as entries:
+                feed = list(islice(entries, HOME_FEED_ENTRIES))
+            if not feed:
+                raise SessionExpired()  # a logged-in home feed is never empty
+            return [(e.id, is_short(e.url, e.duration_seconds)) for e in feed]
+
+        def up_next(seed: Watched) -> Callable[[], list[tuple[str, bool]]]:
+            def read() -> list[tuple[str, bool]]:
+                found = [(e.id, e.short) for e in session.up_next(seed.id) if e.id != seed.id]
+                if not found:
+                    raise UpNextUnavailable("it listed no other videos")
+                return found
+
+            return read
+
+        jobs = {HOME_FEED: home}
+        for seed in seeds:
+            jobs.setdefault(up_next_source(seed.title), up_next(seed))  # same title: read once
+        deadline = clock() + timedelta(seconds=settings.time_limit_seconds)
+        pool = ThreadPoolExecutor(max_workers=len(jobs), thread_name_prefix="youtube-mcp-source")
+        futures: dict[str, Future[list[tuple[str, bool]]]] = {
+            name: pool.submit(job) for name, job in jobs.items()
+        }
+        pool.shutdown(wait=False, cancel_futures=True)
+        pending = set(futures.values())
+        while pending and clock() < deadline:
+            _, pending = wait(pending, timeout=settings.poll_seconds, return_when=FIRST_COMPLETED)
+        answers: dict[str, list[tuple[str, bool]]] = {}
+        skipped: list[str] = []
+        for name, future in futures.items():
+            if not future.done():
+                future.cancel()
+                skipped.append(f"{name} (no answer within {settings.time_limit_seconds:g} s)")
+                continue
+            try:
+                answers[name] = future.result()
+            except (SessionUnavailable, UpNextUnavailable) as e:
+                log.warning("Suggestion source %s skipped: %s", name, e)
+                skipped.append(f"{name} ({e})")
+            except Exception:
+                log.exception("Suggestion source %s failed", name)
+                skipped.append(f"{name} (failed unexpectedly; see the server log)")
+        return answers, skipped
+
+    @mcp.tool(
+        description=SUGGEST_DESCRIPTION.format(
+            count=settings.count,
+            seeds=settings.up_next_seeds,
+            per_channel=settings.per_channel,
+            per_theme=settings.per_theme,
+            new_slots=settings.new_channel_slots,
+            seconds=f"{settings.time_limit_seconds:g}",
+        ),
+        annotations=ToolAnnotations(
+            title="Suggest videos",
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=False,
+            open_world_hint=True,
+        ),
+    )
+    def suggest_videos(
+        max_minutes: Annotated[
+            int | None,
+            Field(
+                description=(
+                    "Only videos at most this many minutes long; videos of unknown length "
+                    "are left out too."
+                ),
+                ge=1,
+            ),
+        ] = None,
+    ) -> SuggestionList:
+        # Before the time limit starts: Seen videos and the Up next seeds depend on it, and
+        # the one-time first import may take minutes.
+        notices = [refresh_if_stale()]
+        seeds = [w for w in store.all_watched() if watched_most_of(w, settings)]
+        answers, skipped = read_sources(seeds[: settings.up_next_seeds])
+        if not answers:
+            raise ToolError(f"No source of Candidates answered: {'; '.join(skipped)}.")
+        if skipped:
+            notices.append(f"Skipped {'; '.join(skipped)}.")
+
+        places: dict[str, dict[str, int]] = {}
+        linked_shorts: set[str] = set()
+        for name, found in answers.items():
+            for place, (video_id, short) in enumerate(found):
+                places.setdefault(video_id, {}).setdefault(name, place)
+                if short:
+                    linked_shorts.add(video_id)
+        known = store.taste_signal_ids(places)  # Seen, or liked
+        left_out = Counter[str]()
+        left_out["Seen or liked"] = len(known)
+        ids = [i for i in places if i not in known and i not in linked_shorts]
+        left_out["Shorts"] = sum(i not in known for i in linked_shorts)
+        details = get_details(ids) if ids else {}
+        videos = []
+        for d in (details.get(i) for i in ids):
+            if d is None:
+                continue
+            if is_short(d.url, d.duration_seconds):
+                left_out["Shorts"] += 1
+            elif max_minutes is not None and (
+                d.duration_seconds is None or d.duration_seconds > max_minutes * 60
+            ):
+                left_out[f"longer than {max_minutes} min or of unknown length"] += 1
+            else:
+                videos.append(d)
+
+        current = taste()
+        vectors: list[NDArray[np.float32] | None] = [None] * len(videos)
+        if not current.videos:
+            why = embedder_unavailable() or (
+                "no video watched most of or liked has a vector yet (they may still be "
+                "being embedded)."
+            )
+            notices.append(f"Not ranked by taste: {why} Listed in YouTube's order.")
+        elif videos:
+            try:
+                vectors = list(
+                    embedder.embed([embedding_text(d.title, d.channel, d) for d in videos])
+                )
+            except EmbedderUnavailable as e:
+                log.warning("Ranking by taste skipped: %s", e)
+                notices.append(f"Not ranked by taste: {e} Listed in YouTube's order.")
+            except Exception:
+                log.exception("Embedding Candidates failed")
+                notices.append(
+                    "Not ranked by taste: embedding failed unexpectedly (see the server log). "
+                    "Listed in YouTube's order."
+                )
+        candidates = [Candidate(d, places[d.id], v) for d, v in zip(videos, vectors, strict=True)]
+        ranked = rank(candidates, current, settings)
+        counts = [f"{n} {what}" for what, n in left_out.items() if n]
+        return SuggestionList(
+            items=[
+                Suggestion(**VideoItem.of(r.candidate.video).model_dump(), reason=r.reason)
+                for r in ranked
+            ],
+            hint=f"Left out {', '.join(counts)}." if counts else None,
+            notice=" ".join(n for n in notices if n) or None,
+        )
