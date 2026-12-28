@@ -6,7 +6,7 @@ import logging
 import sqlite3
 import threading
 from collections.abc import Callable, Iterable, Iterator, Sequence
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -72,7 +72,7 @@ async def test_the_tool_is_off_unless_turned_on(make_server: MakeServer):
     assert "Seen and Liked videos" in tool.description
     assert tool.annotations is not None and tool.annotations.read_only_hint is True
     props = tool.input_schema["properties"]
-    assert set(props) == {"request", "max_minutes"}
+    assert {"request", "max_minutes"} <= set(props)  # the other inputs: test_suggest_inputs
     assert props["max_minutes"]["anyOf"][0]["minimum"] == 1
     assert tool.input_schema.get("required", []) == []
 
@@ -805,8 +805,10 @@ class FailingSearch(FakeDataApi):
         super().__init__(videos)
         self.search_error = error
 
-    def search(self, query: str, max_results: int) -> list[str]:
-        super().search(query, max_results)
+    def search(
+        self, query: str, max_results: int, published_after: datetime | None = None
+    ) -> list[str]:
+        super().search(query, max_results, published_after)
         raise self.search_error
 
 
@@ -862,9 +864,11 @@ class SlowSearch(FakeDataApi):
         super().__init__(videos)
         self.hang = hang
 
-    def search(self, query: str, max_results: int) -> list[str]:
+    def search(
+        self, query: str, max_results: int, published_after: datetime | None = None
+    ) -> list[str]:
         self.hang()
-        return super().search(query, max_results)
+        return super().search(query, max_results, published_after)
 
 
 async def test_a_slow_search_cannot_hold_the_call_past_the_time_limit(

@@ -6,6 +6,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, wait
 from contextlib import closing
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from itertools import batched, islice
 from typing import Annotated, Literal, NamedTuple, TypeVar
@@ -52,13 +53,16 @@ from youtube_mcp.suggest import (
     HIDDEN_CHANNELS,
     HIDDEN_VIDEOS,
     HOME_FEED,
+    MAX_SEARCHES,
     SUBJECT,
+    USUAL,
     VIDEO,
-    YOUTUBE_SEARCH,
     Candidate,
+    Familiarity,
     Feedback,
     GivenFeedback,
     Request,
+    Search,
     SuggestSettings,
     Taste,
     build_taste,
@@ -449,11 +453,11 @@ def create_server(
                 return failure[1]
         return None
 
-    def get_details(ids: list[str]) -> dict[str, VideoDetails]:
+    def get_details(ids: list[str], views: bool = False) -> dict[str, VideoDetails]:
         """`fetch_details`; details newly fetched for a Taste signal that change its
         embedding text start the background job, as the job may have skipped them (no key,
         quota used up)."""
-        found, changed = fetch_details(store, data_api, clock, ids)
+        found, changed = fetch_details(store, data_api, clock, ids, views)
         if store.taste_signal_ids(changed):
             runner(update_themes)
         return found
@@ -949,7 +953,7 @@ def create_server(
                 session=session,
                 clock=clock,
                 embedder=embedder,
-                search=lambda query: data_api.search(query, SEARCH_MAX_RESULTS),
+                search=lambda query, since: _search(data_api, query, since),
                 refresh_if_stale=refresh_if_stale,
                 get_details=get_details,
                 taste=lambda: current_taste(suggest),
@@ -966,33 +970,41 @@ def create_server(
     return mcp
 
 
+def _search(data_api: DataApi, query: str, since: datetime | None) -> list[str]:
+    """IDs of YouTube's best matches for `query`, published since `since` if given."""
+    if since is None:
+        return data_api.search(query, SEARCH_MAX_RESULTS)
+    return data_api.search(query, SEARCH_MAX_RESULTS, published_after=since)
+
+
 def fetch_details(
-    store: Store, data_api: DataApi, clock: Clock, ids: list[str]
+    store: Store, data_api: DataApi, clock: Clock, ids: list[str], views: bool = False
 ) -> tuple[dict[str, VideoDetails], list[str]]:
     """Details for `ids`, from the cache where possible, else in one Data API batch, and
     the ids whose fetched details are new or change their embedding text.
 
-    Details cached before publish dates were fetched are fetched again in that batch,
-    so they are refetched as videos are needed, never all at once. If that fails, the
-    cached details serve; a video gone since is recached as it was, with no publish
-    date, so it isn't asked again. Raises ToolError when details are missing and the
-    Data API fails."""
+    Details cached before publish dates were fetched, and with `views` those cached before
+    view counts were, are fetched again in that batch, so they are refetched as videos are
+    needed, never all at once. If that fails, the cached details serve; a video gone since
+    is recached as it was, with no publish date or view count, so it isn't asked again.
+    Raises ToolError when details are missing and the Data API fails."""
     found = store.cached_videos(ids)
     missing = [i for i in ids if i not in found]
-    undated = store.undated_videos(found)
-    if not missing and not undated:
+    stale = store.undated_videos(found) | (store.uncounted_videos(found) if views else set())
+    if not missing and not stale:
         return found, []
     try:
-        fetched = data_api.get_videos(missing + [i for i in ids if i in undated])
+        fetched = data_api.get_videos(missing + [i for i in ids if i in stale])
     except DataApiError as e:
         if missing:
             raise ToolError(str(e)) from e
         (log.info if isinstance(e, ApiKeyMissing) else log.warning)(
-            "Fetching details again for their publish date failed: %s", e
+            "Fetching details again for their publish date or view count failed: %s", e
         )
         return found, []
     by_id = {v.id: v for v in fetched}
-    gone = [found[i].model_copy(update={"published_at": None}) for i in undated - by_id.keys()]
+    # Recached whole: the missing publish date or view count is then stored as null.
+    gone = [found[i] for i in stale - by_id.keys()]
     store.cache_videos([*fetched, *gone], fetched_at=clock())
     changed = [
         v.id
@@ -1077,20 +1089,38 @@ SUGGEST_DESCRIPTION = """Suggest videos the user hasn't seen, ranked by their ta
 Suggestions, best first, each with a reason.
 
 Candidates come from the user's home feed, from Up next of the {seeds} latest videos they
-watched most of and, with a request, from one YouTube search for it (100 quota units).
-Seen and Liked videos, Shorts, and videos and channels the user gave negative Feedback
-(give_feedback) are left out; with max_minutes, so are longer videos and those of unknown
-length. Other Feedback moves similar videos up or down. With a request, Candidates that
-fit it come first, ordered by taste; the rest only fill the list. Pass the user's request
-in their words, but keep nuances out of it. The list is varied: at most {per_channel} per
-channel, at most {per_theme} per Theme (no Theme limit with a request), and {new_slots}
-slots for channels never watched. A video offered {rest_after} times without being watched
-or given Feedback rests for {rest_days} days: this is not a dislike, and its channel and
-similar videos are unaffected.
+watched most of and from YouTube searches (below). Seen and Liked videos, Shorts, and
+videos and channels the user gave negative Feedback (give_feedback) are left out; with
+max_minutes, so are longer videos and those of unknown length. Other Feedback moves similar
+videos up or down. The list is varied: at most {per_channel} per channel, at most
+{per_theme} per Theme (no Theme limit with a request or searches), and {new_slots} slots for
+channels never watched. A video offered {rest_after} times (offers on one day count once)
+without being watched or given Feedback rests for {rest_days} days: this is not a dislike,
+and its channel and similar videos are unaffected.
+
+Translate what the user says into the inputs; keep other nuances out of them:
+- request: the user's own words, as they said them (they are logged). Leave out when they
+  just want something good.
+- searches: short YouTube queries for what they ask about, at most {max_searches}, e.g.
+  "recent popular videos about bouldering" -> ["bouldering"]. Each costs 100 of the daily
+  10,000 Data API quota units: use one, and more only for distinct subjects. They replace
+  the request for searching and for judging fit; without them, a request is searched as
+  said (one search). Candidates that fit come first; the rest only fill the list. With
+  several searches, each that has fitting Candidates gets one among the first 5.
+- familiarity: "usual" (default) ranks what is closest to what they watched first.
+  "adjacent" when they want something related to their taste but not more of the same.
+  "new" when they want something unlike what they usually watch: closeness and favourite
+  channels then give no advantage, and you must pass searches on subjects outside their
+  Themes (get_taste_profile), since the home feed and Up next echo their taste.
+- max_age_days: when they ask for recent videos (e.g. "this week" -> 7). Applied in the
+  searches and to every source; videos of unknown publish date are left out, and the list
+  can then hold fewer than {count}.
+- popular: when they ask for popular, well-known or much-viewed videos. A boost by view
+  count, log-scaled.
 
 Show the user about 5 of them, picking yourself and applying any nuances they asked for
-(e.g. "no race recaps", "something recent") from titles, descriptions and publish dates;
-mention a reason when it helps. Takes up to about {seconds} seconds."""
+(e.g. "no race recaps") from titles, descriptions and publish dates; mention a reason when
+it helps. Takes up to about {seconds} seconds."""
 
 
 class Gathered(NamedTuple):
@@ -1111,9 +1141,10 @@ class Gathered(NamedTuple):
     it owns the Store; gathering writes nothing."""
 
 
-Gather = Callable[[str | None, int | None], Gathered]
-"""Gathers the Candidates for a Request (None: no Request, else stripped and non-empty)
-and a `max_minutes`."""
+Gather = Callable[[Request | None, int | None], Gathered]
+"""Gathers the Candidates for a Request (None: nothing asked; its text and searches
+stripped and non-empty) and a `max_minutes`. The Request comes back in `Gathered` with its
+vectors."""
 
 
 def candidate_gatherer(
@@ -1123,17 +1154,19 @@ def candidate_gatherer(
     session: YouTubeSession,
     clock: Clock,
     embedder: Embedder,
-    search: Callable[[str], list[str]],
+    search: Callable[[str, datetime | None], list[str]],
     refresh_if_stale: Callable[[], str | None],
-    get_details: Callable[[list[str]], dict[str, VideoDetails]],
+    get_details: Callable[[list[str], bool], dict[str, VideoDetails]],
     taste: Callable[[], Taste],
     embedder_unavailable: Callable[[], str | None],
     always_embed: bool = False,
 ) -> Gather:
     """suggest_videos' gathering of Candidates (I/O), within its time limit: sources read
-    in parallel, Seen and Liked videos, Shorts and (with `max_minutes`) longer videos left
-    out, details fetched and Candidates embedded. Embedding is skipped when it can't change
-    the ranking (no taste, no Request) unless `always_embed`."""
+    in parallel (one YouTube search per target of the Request, `search(query, since)`),
+    Seen and Liked videos, Shorts, resting videos and (with `max_minutes`, the Request's
+    maximum age) longer and older videos left out, details fetched (`get_details(ids,
+    with view counts)`) and Candidates embedded. Embedding is skipped when it can't change
+    the ranking (no taste, nothing to fit) unless `always_embed`."""
 
     def started(job: Callable[[], T]) -> "Future[T]":
         """`job` running in a daemon thread: one that hangs never delays the server's exit."""
@@ -1215,7 +1248,7 @@ def candidate_gatherer(
                 skipped.append(f"{name} (failed unexpectedly; see the server log)")
         return answers, skipped
 
-    def gather(request: str | None, max_minutes: int | None) -> Gathered:
+    def gather(request: Request | None, max_minutes: int | None) -> Gathered:
         notices: list[str | None] = []
         if not store.watch_history_backfilled():
             # The one-time first import may take minutes: not covered by the time limit.
@@ -1225,8 +1258,11 @@ def candidate_gatherer(
         sources_end = end - timedelta(seconds=settings.finish_seconds)
         # The home feed doesn't depend on the Taste signals: read it while they refresh.
         futures = {HOME_FEED: started(home)}
-        if request is not None:
-            futures[YOUTUBE_SEARCH] = started(lambda: [(i, False) for i in search(request)])
+        targets = [] if request is None else request.targets
+        max_age = None if request is None else request.max_age_days
+        since = None if max_age is None else start - timedelta(days=max_age)
+        for source, text, _ in targets:
+            futures[source] = started(lambda text=text: [(i, False) for i in search(text, since)])
         refreshing = started(refresh_if_stale)
         wait_until(
             min(start + timedelta(seconds=settings.refresh_seconds), sources_end), [refreshing]
@@ -1279,7 +1315,8 @@ def candidate_gatherer(
         left_out[f"resting after {settings.rest_after_offers} offers"] = len(rested)
         details: dict[str, VideoDetails] = {}
         if ids:
-            fetching = started(lambda: get_details(ids))
+            popular = request is not None and request.popular
+            fetching = started(lambda: get_details(ids, popular))
             wait_until(end, [fetching])
             if fetching.done():
                 details = fetching.result()  # a Data API error with nothing cached raises
@@ -1302,12 +1339,13 @@ def candidate_gatherer(
                 d.duration_seconds is None or d.duration_seconds > max_minutes * 60
             ):
                 left_out[f"longer than {max_minutes} min or of unknown length"] += 1
+            elif since is not None and (d.published_at is None or d.published_at < since):
+                left_out[f"older than {max_age} days or of unknown publish date"] += 1
             else:
                 videos.append(d)
 
         current = taste()
         vectors: list[NDArray[np.float32] | None] = [None] * len(videos)
-        request_vector: NDArray[np.float32] | None = None
         unranked: list[str] = []  # why not ranked by taste; the order is told once fit is known
         if not current.videos:
             why = embedder_unavailable() or (
@@ -1317,11 +1355,11 @@ def candidate_gatherer(
             unranked.append(f"Not ranked by taste: {why}")
         unembedded = given.unembedded(embedder.model)
         embedded: list[tuple[int, NDArray[np.float32], str]] = []
-        if videos and (current.videos or request is not None or always_embed):
+        targeted: list[NDArray[np.float32] | None] = []
+        if videos and (current.videos or targets or always_embed):
             texts = [embedding_text(d.title, d.channel, d) for d in videos]
             texts += [f.text or "" for f in unembedded]  # Feedback saved while unembeddable
-            if request is not None:
-                texts.append(request)  # embedded with them: its similarity decides fit
+            texts += [text for _, text, _ in targets]  # their similarity decides fit
             embedding = started(lambda: embedder.embed(texts))
             wait_until(end, [embedding])
             try:
@@ -1330,12 +1368,13 @@ def candidate_gatherer(
                     unranked.append("Not ranked by taste: embedding the Candidates took too long.")
                 else:
                     found = list(embedding.result())
-                    asked = found.pop() if request is not None else None
+                    split = len(found) - len(targets)
+                    found, targeted = found[:split], list(found[split:])
                     embedded = [
                         (f.seq, v, embedder.model)
                         for f, v in zip(unembedded, found[len(videos) :], strict=True)
                     ]
-                    vectors, request_vector = list(found[: len(videos)]), asked
+                    vectors = list(found[: len(videos)])
             except EmbedderUnavailable as e:
                 log.warning("Ranking by taste skipped: %s", e)
                 unranked.append(f"Not ranked by taste: {e}")
@@ -1345,13 +1384,19 @@ def candidate_gatherer(
                     "Not ranked by taste: embedding failed unexpectedly (see the server log)."
                 )
         candidates = [Candidate(d, places[d.id], v) for d, v in zip(videos, vectors, strict=True)]
-        fit = None if request is None else Request(request, request_vector)
+        fit = _with_vectors(request, targeted)
         in_order = "Listed in YouTube's order" + (
             ", those fitting the Request first." if fit_known(candidates, fit) else "."
         )
         notices.extend(f"{why} {in_order}" for why in unranked)
-        if given.steering and videos and (not current.videos or any(v is None for v in vectors)):
+        by_taste = bool(current.videos) and all(v is not None for v in vectors)
+        if given.steering and videos and not by_taste:
             notices.append("Feedback on similar videos and subjects isn't applied either.")
+        if request is not None and request.familiarity != USUAL and videos and not by_taste:
+            notices.append(
+                f"Familiarity “{request.familiarity}” couldn't be applied: it needs the list "
+                "ranked by taste, so it is not ordered by how familiar the videos are."
+            )
         given = GivenFeedback(given.given, {seq: (v, m) for seq, v, m in embedded})
         return Gathered(
             candidates,
@@ -1364,6 +1409,21 @@ def candidate_gatherer(
         )
 
     return gather
+
+
+def _with_vectors(
+    request: Request | None, vectors: Sequence[NDArray[np.float32] | None]
+) -> Request | None:
+    """`request` with the vectors of its targets (`Request.targets`, in order) set; as it
+    is when they weren't embedded."""
+    if request is None or not vectors:
+        return request
+    if request.searches:
+        searches = tuple(
+            replace(s, vector=v) for s, v in zip(request.searches, vectors, strict=True)
+        )
+        return replace(request, searches=searches)
+    return replace(request, vector=vectors[0])
 
 
 def offline_gatherer(
@@ -1385,9 +1445,9 @@ def offline_gatherer(
         session=session,
         clock=clock,
         embedder=embedder,
-        search=lambda query: data_api.search(query, SEARCH_MAX_RESULTS),
+        search=lambda query, since: _search(data_api, query, since),
         refresh_if_stale=lambda: None,
-        get_details=lambda ids: fetch_details(store, data_api, clock, ids)[0],
+        get_details=lambda ids, views: fetch_details(store, data_api, clock, ids, views)[0],
         taste=lambda: taste,
         embedder_unavailable=lambda: None,
         always_embed=True,
@@ -1409,6 +1469,7 @@ def _add_suggest_videos(
             rest_after=settings.rest_after_offers,
             rest_days=f"{settings.rest_days:g}",
             seconds=f"{settings.time_limit_seconds:g}",
+            max_searches=MAX_SEARCHES,
         ),
         annotations=ToolAnnotations(
             title="Suggest videos",
@@ -1424,8 +1485,8 @@ def _add_suggest_videos(
             Field(
                 description=(
                     "What the user asks for, in their own words, e.g. 'nice running videos'. "
-                    "Adds one YouTube search (100 Data API quota units); leave out when the "
-                    "user just wants something good."
+                    "Without searches, adds one YouTube search for it (100 Data API quota "
+                    "units); leave out when the user just wants something good."
                 ),
                 max_length=200,
             ),
@@ -1440,9 +1501,52 @@ def _add_suggest_videos(
                 ge=1,
             ),
         ] = None,
+        searches: Annotated[
+            list[Annotated[str, Field(max_length=100)]] | None,
+            Field(
+                description=(
+                    "Short YouTube queries made from the request, used instead of it for "
+                    "searching and fit; 100 Data API quota units each."
+                ),
+                max_length=MAX_SEARCHES,
+            ),
+        ] = None,
+        familiarity: Annotated[
+            Familiarity,
+            Field(description="How familiar the videos should be to what the user watched."),
+        ] = USUAL,
+        max_age_days: Annotated[
+            int | None,
+            Field(
+                description=(
+                    "Only videos published at most this many days ago; those of unknown "
+                    "date are left out too."
+                ),
+                ge=1,
+            ),
+        ] = None,
+        popular: Annotated[
+            bool, Field(description="Prefer much-viewed videos (log-scaled view count).")
+        ] = False,
     ) -> SuggestionList:
-        request = (request or "").strip() or None
-        gathered = gather(request, max_minutes)
+        text = (request or "").strip() or None
+        queries = list(dict.fromkeys(q.strip() for q in searches or [] if q.strip()))
+        asked = (
+            None
+            if text is None
+            and not queries
+            and familiarity == USUAL
+            and max_age_days is None
+            and not popular
+            else Request(
+                text,
+                searches=tuple(Search(q) for q in queries),
+                familiarity=familiarity,
+                max_age_days=max_age_days,
+                popular=popular,
+            )
+        )
+        gathered = gather(asked, max_minutes)
         notices, left_out = gathered.notices, gathered.left_out
         ranked = rank(
             gathered.candidates, gathered.taste, settings, gathered.request, gathered.feedback
@@ -1454,7 +1558,7 @@ def _add_suggest_videos(
             log.exception("Storing the vectors of Feedback failed")
         try:
             # Every returned Suggestion, shown or not, with its Request (None without one).
-            store.log_suggestions([r.candidate.video.id for r in ranked], request, clock())
+            store.log_suggestions([r.candidate.video.id for r in ranked], text, clock())
         except Exception:
             log.exception("Logging the Suggestions failed")
             notices.append(

@@ -10,7 +10,9 @@ import pytest
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
 
+from tests.fakes import FakeClock, FakeSession, entry
 from youtube_mcp.data_api import HttpDataApi
+from youtube_mcp.suggest import SuggestSettings
 
 RECORDED = Path(__file__).parent / "recorded"
 
@@ -45,13 +47,14 @@ async def test_parses_recorded_video_details(make_server: Callable[..., FastMCP]
         "duration_seconds": 214,
         "topics": ["Music", "Pop music", "Rock & roll"],
         "published_at": "2009-10-25T06:57:33Z",
+        "view_count": 1700000000,
         "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
     }
     (request,) = seen
     assert request.url.path == "/youtube/v3/videos"
     assert request.url.params["id"] == "dQw4w9WgXcQ"
     assert request.url.params["key"] == "k3y"
-    assert request.url.params["part"] == "snippet,contentDetails,topicDetails"
+    assert request.url.params["part"] == "snippet,contentDetails,topicDetails,statistics"
 
 
 async def test_video_without_tags(make_server: Callable[..., FastMCP]):
@@ -64,6 +67,7 @@ async def test_video_without_tags(make_server: Callable[..., FastMCP]):
     assert result.structured_content["topics"] == []
     assert result.structured_content["duration_seconds"] == 19
     assert result.structured_content["published_at"] is None
+    assert result.structured_content["view_count"] is None
 
 
 @pytest.mark.parametrize(
@@ -153,6 +157,22 @@ async def test_search_parses_recorded_results_and_enriches_them(
     assert search.url.params["maxResults"] == "50"
     assert search.url.params["key"] == "k3y"
     assert videos.url.params["id"] == "jNQXAC9IVRw,dQw4w9WgXcQ"
+
+
+async def test_a_maximum_age_reaches_the_search_as_published_after(
+    make_server: Callable[..., FastMCP], clock: FakeClock
+):
+    seen: list[httpx.Request] = []
+    api = HttpDataApi("k3y", transport=route(seen))
+    session = FakeSession()
+    session.home = [entry("home0000001", "Home")]
+
+    async with Client(make_server(api, session_=session, suggest=SuggestSettings())) as c:
+        await c.call_tool("suggest_videos", {"searches": ["first video"], "max_age_days": 7})
+
+    (search,) = [r for r in seen if r.url.path.endswith("/search")]
+    assert search.url.params["q"] == "first video"
+    assert search.url.params["publishedAfter"] == "2025-12-25T00:00:00Z"  # the clock: Jan 1
 
 
 @pytest.mark.parametrize(

@@ -2,7 +2,7 @@
 
 import logging
 import re
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, Protocol
 from urllib.parse import unquote
 
@@ -26,6 +26,9 @@ class VideoDetails(BaseModel):
     )
     published_at: datetime | None = Field(
         default=None, description="When the video was published; null if unknown."
+    )
+    view_count: int | None = Field(
+        default=None, description="How often the video was viewed; null if unknown or hidden."
     )
 
     @computed_field
@@ -70,8 +73,11 @@ class DataApi(Protocol):
         """Return details for the given video IDs; unknown IDs are left out."""
         ...
 
-    def search(self, query: str, max_results: int) -> list[str]:
-        """Return IDs of videos matching `query`, best first (at most `max_results`)."""
+    def search(
+        self, query: str, max_results: int, published_after: datetime | None = None
+    ) -> list[str]:
+        """Return IDs of videos matching `query`, best first (at most `max_results`); with
+        `published_after`, only videos published since."""
         ...
 
 
@@ -122,18 +128,26 @@ class HttpDataApi:
         for start in range(0, len(ids), BATCH_SIZE):
             batch = ids[start : start + BATCH_SIZE]
             body = self._get(
-                "/videos", part="snippet,contentDetails,topicDetails", id=",".join(batch)
+                "/videos", part="snippet,contentDetails,topicDetails,statistics", id=",".join(batch)
             )
             videos.extend(_video(item) for item in body.get("items", []))
         return videos
 
-    def search(self, query: str, max_results: int) -> list[str]:
+    def search(
+        self, query: str, max_results: int, published_after: datetime | None = None
+    ) -> list[str]:
+        since = {}
+        if published_after is not None:
+            since["publishedAfter"] = (
+                published_after.astimezone(UTC).replace(microsecond=0).isoformat()
+            ).replace("+00:00", "Z")
         body = self._get(
             "/search",
             part="id",
             type="video",
             q=query,
             maxResults=str(min(max_results, SEARCH_MAX_RESULTS)),
+            **since,
         )
         return [
             item["id"]["videoId"]
@@ -184,4 +198,13 @@ def _video(item: dict[str, Any]) -> VideoDetails:
             for url in item.get("topicDetails", {}).get("topicCategories", [])
         ],
         published_at=snippet.get("publishedAt"),
+        view_count=_count(item.get("statistics", {}).get("viewCount")),
     )
+
+
+def _count(value: Any) -> int | None:
+    """A statistics count (the API sends them as strings); None when absent or hidden."""
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
