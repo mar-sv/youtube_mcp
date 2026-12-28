@@ -1012,8 +1012,7 @@ def taste_from_store(
     watched, liked = store.all_watched(), store.all_liked()
     vectors = store.embeddings(model)
     if themes is None:
-        built = themes_with_members(taste_signals(watched, liked), vectors)
-        themes = [np.mean([vectors[i] for i in ids], axis=0) for _, ids in built]
+        themes = theme_centroids(store, model)
     return build_taste(
         watched,
         liked,
@@ -1022,6 +1021,14 @@ def taste_from_store(
         themes,
         settings,
     )
+
+
+def theme_centroids(store: Store, model: str) -> list[NDArray[np.float32]]:
+    """Each Theme's centroid, from the stored Taste signals and their vectors for `model`
+    (seconds on a real history)."""
+    vectors = store.embeddings(model)
+    built = themes_with_members(taste_signals(store.all_watched(), store.all_liked()), vectors)
+    return [np.mean([vectors[i] for i in ids], axis=0) for _, ids in built]
 
 
 def _require_video_id(id_or_url: str) -> str:

@@ -5,6 +5,7 @@ import http.client
 import re
 import threading
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import UTC, datetime
 from email.message import Message
 from http.server import HTTPServer
@@ -290,3 +291,44 @@ def test_ratings_that_cannot_be_read_are_never_overwritten(folder: Path):
     with pytest.raises(SystemExit, match="ratings.json"):
         rate(["--set", str(folder), "--port", "0"])
     assert (folder / "ratings.json").read_text(encoding="utf-8") == "not json"
+
+
+def replace_set(folder: Path) -> None:
+    """What `collect --overwrite` does to a set folder: the Ratings move to a backup, and
+    a new set, with its own frozen Store and the same Request ids, takes the old one's place."""
+    (folder / "ratings.json").unlink(missing_ok=True)
+    write_set(folder, replace(load_set(folder), store_file="store-0new0set.db"))
+
+
+def test_a_page_left_running_across_a_new_set_saves_nothing_beside_it(page: Page):
+    page.answer(1, "watch-new")
+    replace_set(page.folder)
+
+    response = page.request("POST", "/item/2", urlencode({"answer": "watch-new"}))
+
+    assert response.status == 409
+    assert "restart" in response.text
+    assert not (page.folder / "ratings.json").exists()
+
+
+def test_ratings_of_another_set_are_refused_and_left_as_they_are(folder: Path):
+    page = Page(folder)
+    page.answer(1, "watch-new")
+    page.close()
+    before = (folder / "ratings.json").read_bytes()
+    write_set(folder, replace(load_set(folder), store_file="store-0new0set.db"))
+
+    with pytest.raises(ValueError, match="another set"):
+        load_ratings(folder)
+    with pytest.raises(SystemExit, match="another set"):
+        rate(["--set", str(folder), "--port", "0"])
+    assert (folder / "ratings.json").read_bytes() == before
+
+
+def test_ratings_that_name_no_set_are_refused(folder: Path):
+    unnamed = '{"format": 1, "seed": 7, "ratings": []}'
+    (folder / "ratings.json").write_text(unnamed, encoding="utf-8")
+
+    with pytest.raises(SystemExit, match="name no set"):
+        rate(["--set", str(folder), "--port", "0"])
+    assert (folder / "ratings.json").read_text(encoding="utf-8") == unnamed
