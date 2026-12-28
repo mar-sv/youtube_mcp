@@ -1,0 +1,237 @@
+"""The rating set collection script, run through its entry point on made-up data in a
+temporary folder, with a fake session, Data API and Embedder (spec #26, ticket #34)."""
+
+import shutil
+import sqlite3
+from pathlib import Path
+
+import numpy as np
+import pytest
+from fastmcp import Client
+
+from scripts.collect_rating_set import main as collect
+from scripts.rating_set import frozen_store, load_set, rating_order
+from tests.fakes import (
+    FakeClock,
+    FakeDataApi,
+    FakeEmbedder,
+    FakeSession,
+    entry,
+    run_now,
+    up_next,
+    video,
+)
+from youtube_mcp.server import create_server, taste_from_store
+from youtube_mcp.store import Store, embedding_text
+from youtube_mcp.suggest import HOME_FEED, YOUTUBE_SEARCH, SuggestSettings, rank, up_next_source
+
+REQUEST = "trail running videos"
+
+
+class World:
+    """A live Store and the YouTube the collection script sees: home feed `home…` (60,
+    about baking), search results `srch…` for REQUEST (30, about running), and Up next of
+    the latest video watched most of (`next…`, 10)."""
+
+    def __init__(self, tmp_path: Path):
+        self.root = tmp_path
+        self.live = tmp_path / "live" / "youtube_mcp.db"
+        self.out = tmp_path / "set"
+        self.requests = tmp_path / "requests.txt"
+        self.requests.write_text(f"{REQUEST}\n-\n", encoding="utf-8")
+        self.session = FakeSession()
+        self.embedder = FakeEmbedder()
+        watched = [
+            entry(f"seen{n:07d}", f"Ultra trail race {n}", f"Runner {n}", watched_percent=90)
+            for n in range(5)
+        ]
+        store = Store(self.live)
+        store.backfill_watched(watched, watched_at=FakeClock()())
+        texts = [embedding_text(w.title, w.channel, None) for w in watched]
+        store.store_embeddings(
+            self.embedder.model,
+            [w.id for w in watched],
+            texts,
+            self.embedder.embed(texts),
+        )
+        store.close()
+        home = [video(f"home{n:07d}", f"Sourdough bread {n}", f"Baker {n}") for n in range(60)]
+        found = [video(f"srch{n:07d}", f"Trail marathon {n}", f"Racer {n}") for n in range(30)]
+        later = [video(f"next{n:07d}", f"Ultra running {n}", f"Coach {n}") for n in range(10)]
+        self.session.home = [entry(v.id, v.title, v.channel) for v in home]
+        self.session.up_next_lists = {"seen0000000": [up_next(v.id) for v in later]}
+        self.data_api = FakeDataApi(
+            [*home, *found, *later], results={REQUEST: [v.id for v in found]}
+        )
+
+    def collect(self, *args: str) -> None:
+        collect(
+            [
+                "--requests",
+                str(self.requests),
+                "--store",
+                str(self.live),
+                "--out",
+                str(self.out),
+                *args,
+            ],
+            session=self.session,
+            data_api=self.data_api,
+            embedder=self.embedder,
+            clock=FakeClock(),
+        )
+
+
+@pytest.fixture
+def world(tmp_path: Path) -> World:
+    return World(tmp_path)
+
+
+def test_each_request_gets_about_20_candidates_with_sources_details_and_vectors(world: World):
+    world.collect()
+
+    found = load_set(world.out)
+    assert [r.text for r in found.requests] == [REQUEST, None]
+    assert found.model == world.embedder.model
+    with_request, without = found.requests
+    assert len(with_request.candidates) == len(without.candidates) == 20
+    # The baseline's top 5 are always in: YouTube search order with a Request ...
+    assert with_request.baseline[:5] == [f"srch{n:07d}" for n in range(5)]
+    assert with_request.baseline_source == YOUTUBE_SEARCH
+    # ... the home feed's without one.
+    assert without.baseline[:5] == [f"home{n:07d}" for n in range(5)]
+    assert without.baseline_source == HOME_FEED
+    first = next(c for c in without.candidates if c.video.id == "home0000000")
+    assert first.video.title == "Sourdough bread 0" and first.video.channel == "Baker 0"
+    assert first.places == {HOME_FEED: 0}
+    # Vectors read back exactly as the Embedder gave them: no re-embedding needed.
+    (expected,) = FakeEmbedder().embed([embedding_text("Sourdough bread 0", "Baker 0", None)])
+    assert first.vector is not None and np.array_equal(first.vector, expected)
+    assert with_request.vector is not None
+    assert np.array_equal(with_request.vector, FakeEmbedder().embed([REQUEST])[0])
+
+
+def test_candidates_keep_every_source_that_listed_them(world: World):
+    world.session.home.insert(3, entry("next0000004", "Ultra running 4", "Coach 4"))
+
+    world.collect()
+
+    without = load_set(world.out).requests[1]
+    both = next(c for c in without.candidates if c.video.id == "next0000004")
+    assert both.places == {HOME_FEED: 3, up_next_source("Ultra trail race 0"): 4}
+
+
+async def test_after_the_baselines_top_come_the_suggestions_suggest_videos_makes(world: World):
+    copy = world.root / "server" / "youtube_mcp.db"
+    copy.parent.mkdir()
+    shutil.copy(world.live, copy)
+    server = create_server(
+        store=Store(copy),
+        session=world.session,
+        data_api=world.data_api,
+        clock=FakeClock(),
+        embedder=world.embedder,
+        runner=run_now,
+        suggest=SuggestSettings(),
+    )
+    async with Client(server) as c:
+        result = await c.call_tool("suggest_videos", {})
+    assert result.structured_content is not None
+    suggested = {i["id"] for i in result.structured_content["items"]}
+    assert len(suggested) == 10 and any(i.startswith("next") for i in suggested)
+
+    expected = {*(f"home{n:07d}" for n in range(5)), *suggested}
+
+    # Room for exactly those: none is left for random ones.
+    world.collect("--per-request", str(len(expected)))
+
+    without = load_set(world.out).requests[1]
+    assert {c.video.id for c in without.candidates} == expected
+
+
+def test_the_ranking_runs_again_offline_on_the_stored_set_and_frozen_store(world: World):
+    world.collect()
+
+    found = load_set(world.out)
+    store = frozen_store(world.out)
+    taste = taste_from_store(store, found.model, SuggestSettings())
+    without = found.requests[1]
+    ranked = rank(without.candidates, taste, SuggestSettings(), without.request)
+
+    assert ranked and all(r.score is not None for r in ranked)
+    # The ranking's own top picks are in the set: running videos low in the home feed.
+    assert ranked[0].candidate.video.id.startswith("next")
+
+
+def test_the_live_store_is_neither_written_nor_migrated(world: World):
+    # A Store as an older version left it: no Watch progress, no embedded text.
+    old = world.root / "old" / "youtube_mcp.db"
+    old.parent.mkdir()
+    with sqlite3.connect(old) as db:
+        db.executescript(
+            "CREATE TABLE watch_history (seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, "
+            "title TEXT NOT NULL, channel TEXT NOT NULL, url TEXT NOT NULL, "
+            "duration_seconds INTEGER, watched_at TEXT NOT NULL);"
+            "CREATE TABLE embeddings (video_id TEXT NOT NULL, model TEXT NOT NULL, "
+            "vector BLOB NOT NULL, PRIMARY KEY (video_id, model));"
+            "INSERT INTO watch_history VALUES "
+            "(1, 'seen0000009', 'Old watch', 'Old channel', 'https://x', 600, '2025-01-01');"
+        )
+    db.close()
+    before, mtime = old.read_bytes(), old.stat().st_mtime_ns
+    world.live = old
+
+    world.collect()
+
+    assert old.read_bytes() == before and old.stat().st_mtime_ns == mtime
+    assert sorted(p.name for p in old.parent.iterdir()) == ["youtube_mcp.db"]
+    with sqlite3.connect(f"{old.as_uri()}?mode=ro", uri=True) as db:
+        columns = {row[1] for row in db.execute("PRAGMA table_info(watch_history)")}
+    assert "watched_percent" not in columns
+    # The frozen copy holds the same Watch history.
+    assert [w.id for w in frozen_store(world.out).all_watched()] == ["seen0000009"]
+
+
+def test_an_existing_set_is_kept_unless_overwrite_is_given(world: World):
+    world.collect()
+    first = (world.out / "set.json").read_bytes()
+    (world.out / "ratings.json").write_text("{}", encoding="utf-8")
+    world.session.home.reverse()
+
+    with pytest.raises(SystemExit, match="--overwrite"):
+        world.collect()
+    assert (world.out / "set.json").read_bytes() == first
+    assert (world.out / "ratings.json").read_text(encoding="utf-8") == "{}"
+
+    world.collect("--overwrite")
+    assert load_set(world.out).requests[1].baseline[0] == "home0000059"
+    assert not (world.out / "ratings.json").exists()  # they rated the old set
+
+
+def test_output_inside_the_repo_is_refused(world: World):
+    world.out = Path(__file__).resolve().parent / "rating_set_must_not_exist"
+
+    with pytest.raises(SystemExit, match="inside the repo"):
+        world.collect()
+    assert not world.out.exists()
+
+
+def test_a_request_whose_baseline_source_fails_writes_no_set(world: World):
+    world.data_api.results = {}  # the search finds nothing
+
+    with pytest.raises(SystemExit, match="YouTube search"):
+        world.collect()
+    assert not (world.out / "set.json").exists()
+    assert not (world.out / "store.db").exists()
+
+
+def test_the_rating_order_is_shuffled_and_the_same_for_the_same_seed(world: World):
+    world.collect()
+    found = load_set(world.out)
+    stored = [(r.id, c.video.id) for r in found.requests for c in r.candidates]
+
+    order = rating_order(found, seed=7)
+
+    assert sorted(order) == sorted(stored)
+    assert order != stored
+    assert rating_order(found, seed=7) == order
