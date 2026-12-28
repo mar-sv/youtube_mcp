@@ -564,6 +564,8 @@ BAD_LINES = {
     "familiarity": f"{REQUEST} | familiarity=odd",
     "max_age_days": f"{REQUEST} | max_age_days=0",
     "max_minutes": f"{REQUEST} | max_minutes=ten",
+    "max_age_days must be a whole number from 1 to 36500": f"{REQUEST} | max_age_days=1000000",
+    "max_minutes must": f"{REQUEST} | max_minutes=²",
     "at most 3 searches": f"{REQUEST} | search=a; search=b; search=c; search=d",
     "empty search": f"{REQUEST} | search=",
     "popular": f"{REQUEST} | popular=maybe",
@@ -571,6 +573,7 @@ BAD_LINES = {
     "over 200 characters": f"{REQUEST} {'x' * 200}",
     "over 100 characters": f"{REQUEST} | search={'y' * 101}",
     "the same as line 2": f"{REQUEST} | popular\n{REQUEST} | popular",
+    "the same as line 2 (normalised)": f"{REQUEST}\n{REQUEST} | familiarity=usual",
 }
 
 
@@ -583,8 +586,8 @@ def test_a_bad_requests_file_is_refused_before_any_quota_is_spent(world: World, 
         world.collect()
 
     message = str(failed.value)
-    assert problem in message and f"line {line}" in message
-    for secret in (REQUEST, "blue", "odd", "ten", "maybe", "xxx", "yyy"):
+    assert problem.split(" (")[0] in message and f"line {line}" in message
+    for secret in (REQUEST, "blue", "odd", "ten", "maybe", "xxx", "yyy", "²", "1000000"):
         assert secret not in message, secret
     assert world.data_api.searches == [] and world.data_api.calls == []
     assert not world.out.exists()

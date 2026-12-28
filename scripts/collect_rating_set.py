@@ -58,6 +58,7 @@ from scripts.rating_set import (
 from youtube_mcp.data_api import DataApi
 from youtube_mcp.embedder import Embedder
 from youtube_mcp.server import (
+    MAX_AGE_DAYS,
     REQUEST_MAX_LENGTH,
     SEARCH_MAX_LENGTH,
     Clock,
@@ -328,6 +329,7 @@ def read_requests(path: Path) -> list[Asked]:
     its text (the user's words, or searches made from them)."""
     lines = path.expanduser().read_text(encoding="utf-8").splitlines()
     requests: dict[Asked, int] = {}
+    lines_of: dict[tuple[Request | None, int | None], int] = {}
     for n, line in enumerate((line.strip() for line in lines), start=1):
         if not line or line.startswith("#"):
             continue
@@ -335,8 +337,10 @@ def read_requests(path: Path) -> list[Asked]:
             asked = parse_request(line)
         except ValueError as e:
             raise SystemExit(f"{path} line {n}: {e}.") from None
-        if asked in requests:
-            raise SystemExit(f"{path} line {n}: the same as line {requests[asked]}.")
+        same = (asked.request, asked.max_minutes)  # as gathering gets it
+        if same in lines_of:
+            raise SystemExit(f"{path} line {n}: the same as line {lines_of[same]}.")
+        lines_of[same] = n
         requests[asked] = n
     if not requests:
         raise SystemExit(f"{path} lists no Requests.")
@@ -383,19 +387,22 @@ def parse_request(line: str) -> Asked:
         text,
         tuple(searches),
         cast(Familiarity, familiarity),
-        _whole(values, "max_age_days"),
+        _whole(values, "max_age_days", MAX_AGE_DAYS),
         "popular" in values,
         _whole(values, "max_minutes"),
     )
 
 
-def _whole(values: dict[str, str | None], name: str) -> int | None:
+def _whole(values: dict[str, str | None], name: str, most: int | None = None) -> int | None:
     if name not in values:
         return None
     value = values[name] or ""
-    if not value.isdigit() or int(value) < 1:
+    whole = int(value) if value.isascii() and value.isdigit() else 0
+    if most is not None and not 1 <= whole <= most:
+        raise ValueError(f"{name} must be a whole number from 1 to {most}")
+    if whole < 1:
         raise ValueError(f"{name} must be a whole number of at least 1")
-    return int(value)
+    return whole
 
 
 def freeze(live: Path, copy: Path) -> None:

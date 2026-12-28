@@ -1454,6 +1454,8 @@ def offline_gatherer(
     )
 
 
+MAX_AGE_DAYS = 36_500
+"""suggest_videos' largest `max_age_days` (a century): larger ones overflow dates."""
 REQUEST_MAX_LENGTH = 200
 """suggest_videos' longest `request`, in characters."""
 SEARCH_MAX_LENGTH = 100
@@ -1559,6 +1561,7 @@ def _add_suggest_videos(
                     "date are left out too."
                 ),
                 ge=1,
+                le=MAX_AGE_DAYS,
             ),
         ] = None,
         popular: Annotated[

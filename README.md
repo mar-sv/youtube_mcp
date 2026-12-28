@@ -171,7 +171,7 @@ Two scripts build the blind rating test of ADR 0005 and a third scores it. Every
    | --- | --- |
    | `search=<query>` | one YouTube search; repeat for more, at most 3, each at most 100 characters |
    | `familiarity=<f>` | `usual` (default), `adjacent` or `new` |
-   | `max_age_days=<n>` | only videos published at most n days ago (n ≥ 1) |
+   | `max_age_days=<n>` | only videos published at most n days ago (1 to 36500) |
    | `popular` | prefer much-viewed videos; takes no value |
    | `max_minutes=<n>` | only videos at most n minutes long (n ≥ 1) |
 
@@ -189,8 +189,9 @@ Two scripts build the blind rating test of ADR 0005 and a third scores it. Every
    - | search=woodworking; familiarity=new; popular
    ```
 
-   A bad line (unknown input, wrong value, a line repeated) stops the script before any
-   quota is spent, naming the line number and the problem but none of its text.
+   A bad line (unknown input, wrong value, a line asking the same as another) stops the
+   script before any quota is spent, naming the line number and the problem but none of
+   its text.
 2. Collect: `uv run python -m scripts.collect_rating_set`. It first prints the quota it
    will use: 100 units per YouTube search, plus 1 per 50 Candidates whose details aren't
    cached. For each Request it gathers Candidates exactly as `suggest_videos` does with

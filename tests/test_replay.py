@@ -28,7 +28,7 @@ from scripts.rating_set import (
     save_ratings,
     write_set,
 )
-from scripts.replay import cli
+from scripts.replay import AXES, INPUT_SETTINGS, cli
 from scripts.replay import main as replay
 from tests.fakes import FakeClock, FakeEmbedder, entry, video
 from youtube_mcp.store import Store, embedding_text
@@ -296,6 +296,10 @@ def test_the_ranking_uses_each_requests_stored_inputs(
     assert row(out, "r2")[2] == "0"
     assert row(out, "r3")[2] == "5"
     assert "popular_boost" in out and "not tuned" in out
+
+
+def test_settings_only_some_inputs_use_are_never_tuned():
+    assert not {name for name, _ in AXES} & set(INPUT_SETTINGS)
 
 
 def test_ratings_of_another_set_are_refused(rated: RatedSet):
