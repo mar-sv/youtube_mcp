@@ -102,6 +102,12 @@ Claude to show about 5 and apply nuances (e.g. "no race recaps") itself. Every t
 is in `SuggestSettings` (`src/youtube_mcp/suggest.py`); the ranking itself (`suggest.rank`)
 does no I/O, so scripts can rerun it on stored Candidates.
 
+A video offered 3 times without being watched or given Feedback **rests**: it is left out for
+30 days from its last offer, then its count starts again. Resting is not a dislike: its channel
+and similar videos are unaffected. Every Suggestion returned is logged in the Store (the
+**Suggestion log**) with its Request, its place in the list and when it was offered; it stays
+local, in `~/.youtube_mcp/`, and is what the after-launch report (below) reads.
+
 **Feedback** is what you say in chat about a video, a channel or a subject ("never show this
 channel", "less race recaps", "loved that one"). `give_feedback` saves it in the Store with
 when it was given; nothing is inferred from what you watch or skip. Effects on
@@ -141,7 +147,10 @@ Two scripts build the blind rating test of ADR 0005 and a third scores it. Every
    the server does. An existing set is never replaced unless you pass `--overwrite`; then
    the old set, its frozen Store and its Ratings are moved to a `backup-<time>/` folder
    inside the set folder (the script prints which), and a failed run leaves the old set
-   as it was. Options: `--requests`, `--store`, `--out`, `--per-request`, `--baseline`.
+   as it was. It names Requests by id (`r1`, `r2`, ...) only, in its progress and its
+   errors: their text and the gathering notices (which can name watched videos) are
+   printed only with `--show-text`. Options: `--requests`, `--store`, `--out`,
+   `--per-request`, `--baseline`, `--show-text`.
 3. Rate: `uv run python -m scripts.rate --port 8765`, then open the printed URL
    (`http://127.0.0.1:8765/`). Each page shows a Request, then one Candidate's thumbnail,
    title, channel, length and short description, never where it came from, in a shuffled

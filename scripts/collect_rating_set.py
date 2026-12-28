@@ -3,7 +3,7 @@ suggest_videos gathers them, and a frozen copy of the Store (ADR 0005, layout in
 `scripts/rating_set.py`).
 
 Usage: uv run python -m scripts.collect_rating_set [--requests FILE] [--store DB]
-    [--out FOLDER] [--per-request 20] [--baseline 5] [--overwrite]
+    [--out FOLDER] [--per-request 20] [--baseline 5] [--overwrite] [--show-text]
 
 Uses the real YouTube session (Firefox), the Data API (YOUTUBE_API_KEY; one search per
 Request, 100 quota units each) and the local embedding model. The Requests file (default
@@ -17,6 +17,9 @@ server may keep running. Logs no Suggestion.
 Each Request's Candidates are the baseline's top `--baseline` (home feed order without a
 Request, YouTube search order with one), then the current ranking's picks, then a random
 sample of the rest, up to `--per-request`.
+
+Names Requests by id (r1, r2, ...) only: their text and the gathering notices (which can
+name watched videos) are printed only with --show-text.
 """
 
 import argparse
@@ -72,6 +75,11 @@ def main(
         action="store_true",
         help="replace an existing set in --out, moving it and its Ratings to a backup folder",
     )
+    parser.add_argument(
+        "--show-text",
+        action="store_true",
+        help="also print the Requests and the gathering notices (they can name watched videos)",
+    )
     args = parser.parse_args(argv)
 
     out = outside_repo(args.out)
@@ -123,13 +131,16 @@ def main(
             rng = random.Random(seed)
             collected = []
             for n, text in enumerate(requests, start=1):
-                print(f"Request {n}: {text or '(none)'}", file=sys.stderr)
+                shown = f": {text or '(none)'}" if args.show_text else ""
+                print(f"Request r{n}{shown}", file=sys.stderr)
                 gathered = gather(text, None)
                 # Feedback saved without a vector, embedded to rank: saved in the frozen
                 # copy (never the live Store), so the replay applies it as collection did.
                 for seq, vector, model in gathered.embedded_feedback:
                     store.set_feedback_vector(seq, vector, model)
-                collected.append(pick(f"r{n}", gathered, args.per_request, args.baseline, rng))
+                collected.append(
+                    pick(f"r{n}", gathered, args.per_request, args.baseline, rng, args.show_text)
+                )
         finally:
             store.close()
         write_set(work, RatingSet(clock(), embedder.model, collected, seed, frozen))
@@ -203,21 +214,31 @@ def freeze(live: Path, copy: Path) -> None:
 
 
 def pick(
-    request_id: str, gathered: Gathered, size: int, baseline_size: int, rng: random.Random
+    request_id: str,
+    gathered: Gathered,
+    size: int,
+    baseline_size: int,
+    rng: random.Random,
+    show_text: bool = False,
 ) -> SetRequest:
     """The Request's set: the baseline's top, then the ranking's picks, then a random
-    sample of the other Candidates, in the order gathering listed them."""
+    sample of the other Candidates, in the order gathering listed them. A failure names
+    the Request's text and the notices only if `show_text`."""
     request, candidates = gathered.request, gathered.candidates
     text = None if request is None else request.text
     source = HOME_FEED if request is None else YOUTUBE_SEARCH
     notice = " ".join(n for n in dict.fromkeys(gathered.notices) if n) or None
+    if show_text:
+        about = f"{request_id} ({text or 'no Request'}): {notice}"
+    else:
+        about = f"{request_id} (pass --show-text to see the Request and notices)"
     in_baseline = sorted(
         (c for c in candidates if source in c.places), key=lambda c: c.places[source]
     )
     if not in_baseline:
-        raise SystemExit(f"{source} listed no Candidates for {text or 'no Request'}: {notice}")
+        raise SystemExit(f"{source} listed no Candidates for {about}")
     if any(c.vector is None for c in candidates) or (request and request.vector is None):
-        raise SystemExit(f"Embedding failed for {text or 'no Request'}: {notice}")
+        raise SystemExit(f"Embedding failed for {about}")
     chosen = dict.fromkeys(c.video.id for c in in_baseline[:baseline_size])
     for r in rank(candidates, gathered.taste, SETTINGS, request, gathered.feedback):
         if len(chosen) >= size:

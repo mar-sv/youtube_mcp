@@ -328,3 +328,52 @@ def test_feedback_embedded_while_collecting_is_saved_in_the_frozen_copy_only(wor
     assert np.array_equal(frozen.vector, FakeEmbedder().embed(["bread"])[0])
     (live,) = Store(world.live).feedback()
     assert live.vector is None and live.model is None  # the live Store is never written
+
+
+SECRET_TITLE = "Ultra trail race"  # Watch history titles, named by Up next sources
+
+
+def test_output_names_requests_by_id_only_unless_show_text_is_given(
+    world: World, capsys: pytest.CaptureFixture[str]
+):
+    world.collect()
+
+    out, err = capsys.readouterr()
+    assert "r1" in err and "r2" in err
+    assert REQUEST not in out + err and SECRET_TITLE not in out + err
+
+    world.collect("--overwrite", "--show-text")
+
+    err = capsys.readouterr().err
+    assert REQUEST in err
+
+
+def test_failure_exits_carry_no_request_or_notice_unless_show_text_is_given(world: World):
+    world.data_api.results = {}  # the search finds nothing
+    world.session.up_next_error = RuntimeError("Up next broke")  # its notice names a title
+
+    with pytest.raises(SystemExit) as failed:
+        world.collect()
+    message = str(failed.value)
+    assert "YouTube search" in message and "r1" in message and "--show-text" in message
+    assert REQUEST not in message and SECRET_TITLE not in message
+
+    with pytest.raises(SystemExit) as failed:
+        world.collect("--show-text")
+    message = str(failed.value)
+    assert REQUEST in message and SECRET_TITLE in message
+
+
+def test_embedding_failure_exits_carry_no_request_unless_show_text_is_given(world: World):
+    world.embedder.error = RuntimeError("embedding broke")
+    world.session.up_next_error = RuntimeError("Up next broke")
+
+    with pytest.raises(SystemExit) as failed:
+        world.collect()
+    message = str(failed.value)
+    assert "Embedding failed" in message and "r1" in message
+    assert REQUEST not in message and SECRET_TITLE not in message
+
+    with pytest.raises(SystemExit) as failed:
+        world.collect("--show-text")
+    assert REQUEST in str(failed.value) and SECRET_TITLE in str(failed.value)
