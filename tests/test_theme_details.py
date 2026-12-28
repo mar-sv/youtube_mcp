@@ -3,6 +3,7 @@ background and embedded with title and channel; groups about one subject are mer
 
 import logging
 import sqlite3
+from collections.abc import Callable
 from pathlib import Path
 
 import httpx
@@ -216,3 +217,42 @@ async def test_a_failing_data_api_never_puts_the_key_in_the_log(
     assert [t["videos"] for t in found["themes"]] == [5]
     assert "HTTP 503" in caplog.text
     assert "SECRETKEY" not in caplog.text
+
+
+class CountingRunner:
+    """Runner that runs each job straight away and counts them."""
+
+    def __init__(self) -> None:
+        self.jobs = 0
+
+    def __call__(self, job: Callable[[], None]) -> None:
+        self.jobs += 1
+        job()
+
+
+async def test_details_a_tool_fetches_for_a_taste_signal_are_embedded_without_a_refresh(
+    make_server: MakeServer, session: FakeSession, embedder: FakeEmbedder
+):
+    session.watch(terse(0))
+    api = FakeDataApi([details("terse000000", ["Running"], [])], error=QuotaExceeded())
+    async with Client(make_server(api)) as c:
+        await c.call_tool("refresh", {})  # the background fetch fails: title only
+        api.error = None
+        await c.call_tool("get_video", {"id_or_url": "terse000000"})
+
+    assert embedder.embedded[-1] == "King of the desert 0 — Film 0. Running"
+
+
+async def test_tools_start_no_background_job_when_no_taste_signal_got_new_details(
+    make_server: MakeServer, session: FakeSession
+):
+    session.watch(terse(0))
+    api = FakeDataApi([details("terse000000", ["Running"], []), video("other000001")])
+    runner = CountingRunner()
+    async with Client(make_server(api, runner=runner)) as c:
+        await c.call_tool("refresh", {})
+        jobs = runner.jobs
+        await c.call_tool("get_video", {"id_or_url": "terse000000"})  # cached
+        await c.call_tool("get_video", {"id_or_url": "other000001"})  # not a Taste signal
+
+    assert runner.jobs == jobs

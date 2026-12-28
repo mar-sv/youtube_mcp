@@ -361,7 +361,10 @@ def create_server(
         return None
 
     def get_details(ids: list[str]) -> dict[str, VideoDetails]:
-        """Details for `ids`, from the cache where possible, else in one Data API batch."""
+        """Details for `ids`, from the cache where possible, else in one Data API batch.
+
+        Details newly fetched for a Taste signal change its embedding text, so they start
+        the background job, as the job may have skipped them (no key, quota used up)."""
         found = store.cached_videos(ids)
         missing = [i for i in ids if i not in found]
         if missing:
@@ -371,6 +374,8 @@ def create_server(
                 raise ToolError(str(e)) from e
             store.cache_videos(fetched, fetched_at=clock())
             found.update((v.id, v) for v in fetched)
+            if store.taste_signal_ids(v.id for v in fetched):
+                runner(update_themes)
         return found
 
     @mcp.tool(

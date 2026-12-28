@@ -334,6 +334,20 @@ class Store:
             ).fetchall()
         return {i for (i,) in rows}
 
+    def taste_signal_ids(self, ids: Iterable[str]) -> set[str]:
+        """Those of `ids` that are stored Taste signals (in the Watch history or Liked)."""
+        ids = list(ids)
+        if not ids:
+            return set()
+        marks = ",".join("?" * len(ids))
+        with self._lock:
+            rows = self._db.execute(
+                f"SELECT id FROM watch_history WHERE id IN ({marks}) "
+                f"UNION SELECT id FROM liked_videos WHERE id IN ({marks})",
+                ids + ids,
+            ).fetchall()
+        return {i for (i,) in rows}
+
     def count_watched(self) -> int:
         with self._lock:
             (n,) = self._db.execute("SELECT count(*) FROM watch_history").fetchone()
