@@ -1224,12 +1224,15 @@ def _add_suggest_videos(
         current = taste()
         vectors: list[NDArray[np.float32] | None] = [None] * len(videos)
         request_vector: NDArray[np.float32] | None = None
+        in_order = "Listed in YouTube's order" + (
+            "." if request is None else ", those fitting the Request first."
+        )
         if not current.videos:
             why = embedder_unavailable() or (
                 "no video watched most of or liked has a vector yet (they may still be "
                 "being embedded)."
             )
-            notices.append(f"Not ranked by taste: {why} Listed in YouTube's order.")
+            notices.append(f"Not ranked by taste: {why} {in_order}")
         if videos and (current.videos or request is not None):
             texts = [embedding_text(d.title, d.channel, d) for d in videos]
             if request is not None:
@@ -1239,8 +1242,7 @@ def _add_suggest_videos(
             try:
                 if not embedding.done():
                     notices.append(
-                        "Not ranked by taste: embedding the Candidates took too long. "
-                        "Listed in YouTube's order."
+                        f"Not ranked by taste: embedding the Candidates took too long. {in_order}"
                     )
                 else:
                     vectors = list(embedding.result())
@@ -1248,12 +1250,12 @@ def _add_suggest_videos(
                         request_vector = vectors.pop()
             except EmbedderUnavailable as e:
                 log.warning("Ranking by taste skipped: %s", e)
-                notices.append(f"Not ranked by taste: {e} Listed in YouTube's order.")
+                notices.append(f"Not ranked by taste: {e} {in_order}")
             except Exception:
                 log.exception("Embedding Candidates failed")
                 notices.append(
                     "Not ranked by taste: embedding failed unexpectedly (see the server log). "
-                    "Listed in YouTube's order."
+                    + in_order
                 )
         candidates = [Candidate(d, places[d.id], v) for d, v in zip(videos, vectors, strict=True)]
         fit = None if request is None else Request(request, request_vector)

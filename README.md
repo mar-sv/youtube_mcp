@@ -73,9 +73,10 @@ current UTC offset, so Watch days are your local days.
 Stays off until it beats YouTube's own order in a blind rating test
 (`docs/adr/0005-rank-suggestions-in-the-server.md`). It gathers Candidates from your home feed
 and from Up next of the 3 latest videos you watched most of (Watch progress 50% or more) and,
-with a Request, from one YouTube search for it (100 Data API quota units), read in parallel. The call answers within about 30 seconds (only the one-time first import of the
-Watch history takes longer): a Taste signal refresh still running after 10 seconds is left to
-finish while stored data serves; a source that fails or hasn't answered by 25 seconds is
+with a Request, from one YouTube search for it (100 Data API quota units), read in parallel.
+The call answers within about 30 seconds (only the one-time first import of the Watch history
+takes longer): a Taste signal refresh still running after 10 seconds is left to finish while
+stored data serves; a source that fails or hasn't answered by 25 seconds is
 skipped; Candidates whose details are still missing at 30 seconds are left out; and if
 embedding them isn't done by then, they come in YouTube's order. Each is named in the
 `notice`; the call fails only when no source answers. Seen and Liked videos and

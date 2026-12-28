@@ -663,6 +663,35 @@ async def test_a_failed_search_leaves_the_other_sources_answering_with_a_notice(
 
     assert ids(found) == ["bake0000001", "other000001"]  # fit by meaning still counts
     assert "YouTube search" in found["notice"] and said in found["notice"]
+    assert "those fitting the Request first" in found["notice"]
+
+
+async def test_a_blank_request_is_no_request(make_server: MakeServer, session: FakeSession):
+    api = feed(session, cand("home0000001", "Home"))
+    async with Client(make_server(api, suggest=ON)) as c:
+        found = await suggest(c, request="  ")
+
+    assert api.searches == []
+    assert ids(found) == ["home0000001"]
+    assert "Request" not in found["items"][0]["reason"]
+
+
+async def test_with_neither_search_nor_vectors_fit_is_unknown_and_new_channels_keep_slots(
+    make_server: MakeServer, session: FakeSession, embedder: FakeEmbedder
+):
+    known = [cand(f"knwn{n:07d}", f"Clip {n}", f"Known {n}") for n in range(11)]
+    known_channels(session, *(f"Known {n}" for n in range(11)))
+    fresh = cand("newc0000001", "Fresh", "Newcomer")
+    api = FailingSearch(QuotaExceeded(), [v for _, v in [*known, fresh]])
+    session.home = [e for e, _ in [*known, fresh]]
+    embedder.error = EmbedderUnavailable("The embedding model could not be loaded.")
+    async with Client(make_server(api, suggest=ON)) as c:
+        found = await suggest(c, request="bread baking")
+
+    assert len(found["items"]) == 10
+    assert "newc0000001" in ids(found)
+    assert not any("Request" in i["reason"] for i in found["items"])
+    assert "quota is used up" in found["notice"]
 
 
 class SlowSearch(FakeDataApi):

@@ -197,7 +197,8 @@ def rank(
     """
     by_taste = bool(taste.videos) and all(c.vector is not None for c in candidates)
     scored = _scored(candidates, taste, settings) if by_taste and candidates else None
-    fits = _fits(candidates, request, settings)
+    fit = _fits(candidates, request, settings)
+    fits = fit or [True] * len(candidates)
     if scored is None:
         order = sorted(
             range(len(candidates)), key=lambda i: (not fits[i], _best_place(candidates[i]), i)
@@ -218,7 +219,7 @@ def rank(
                 candidates[i],
                 i,
                 scored,
-                None if request is None else fits[i],
+                None if fit is None else fit[i],
                 new[i],
                 over,
                 settings,
@@ -230,18 +231,21 @@ def rank(
 
 def _fits(
     candidates: Sequence[Candidate], request: Request | None, settings: SuggestSettings
-) -> list[bool]:
-    """Whether each Candidate fits the Request (all do without one). Without vectors, those
-    YouTube's search listed fit."""
+) -> list[bool] | None:
+    """Whether each Candidate fits the Request; None without one, or when fit is unknown
+    (no vectors and no search places). Without vectors, those YouTube's search listed fit."""
     if request is None:
-        return [True] * len(candidates)
+        return None
     if request.vector is None or any(c.vector is None for c in candidates):
+        if not any(YOUTUBE_SEARCH in c.places for c in candidates):
+            return None
         return [YOUTUBE_SEARCH in c.places for c in candidates]
     wanted = _unit(request.vector).astype(np.float64)
     fits = []
     for c in candidates:
         similarity = float(_unit(c.vector).astype(np.float64) @ wanted)
         place = c.places.get(YOUTUBE_SEARCH)
+        # search_fit == request_fit by default: the top search result always fits. Tunable.
         bonus = (
             0.0
             if place is None
