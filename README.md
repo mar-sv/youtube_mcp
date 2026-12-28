@@ -24,7 +24,7 @@ There is no other auth: make the path a long random secret, e.g. `/mcp-$(openssl
 | `get_recent_watch_history(limit=10, offset=0, include_shorts=false)` | What you watched most recently, newest first, with each video's Watch day. One entry per video (its latest watch); Shorts hidden unless asked for; page back with `offset`. Works offline from the Store. |
 | `get_liked(limit=10)` | Your Liked videos, most recently liked first, Shorts left out. Works offline from the Store. |
 | `refresh()` | Fetch new Watch history entries and replace the stored Liked videos with the current ones now (videos no longer liked are dropped). Tools that read your Taste signals already do this when they are over an hour old. |
-| `suggest_videos(max_minutes?)` | **Off by default**; set `YOUTUBE_MCP_SUGGESTIONS=1` in the server's `env` to turn it on. 10 Suggestions ranked by your taste, each with a reason (see below). |
+| `suggest_videos(request?, max_minutes?)` | **Off by default**; set `YOUTUBE_MCP_SUGGESTIONS=1` in the server's `env` to turn it on. 10 Suggestions ranked by your taste and, with a Request (e.g. "nice running videos"), by fit to it, each with a reason (see below). |
 
 `search_youtube`, `get_up_next` and `get_home_feed` list each video's ID, title, channel,
 duration, URL, publish date (`published_on`) and a short description: the first 200 characters
@@ -72,10 +72,11 @@ current UTC offset, so Watch days are your local days.
 
 Stays off until it beats YouTube's own order in a blind rating test
 (`docs/adr/0005-rank-suggestions-in-the-server.md`). It gathers Candidates from your home feed
-and from Up next of the 3 latest videos you watched most of (Watch progress 50% or more), read
-in parallel. The call answers within about 30 seconds (only the one-time first import of the
-Watch history takes longer): a Taste signal refresh still running after 10 seconds is left to
-finish while stored data serves; a source that fails or hasn't answered by 25 seconds is
+and from Up next of the 3 latest videos you watched most of (Watch progress 50% or more) and,
+with a Request, from one YouTube search for it (100 Data API quota units), read in parallel.
+The call answers within about 30 seconds (only the one-time first import of the Watch history
+takes longer): a Taste signal refresh still running after 10 seconds is left to finish while
+stored data serves; a source that fails or hasn't answered by 25 seconds is
 skipped; Candidates whose details are still missing at 30 seconds are left out; and if
 embedding them isn't done by then, they come in YouTube's order. Each is named in the
 `notice`; the call fails only when no source answers. Seen and Liked videos and
@@ -83,9 +84,17 @@ Shorts are left out; with `max_minutes`, so are longer videos and those of unkno
 
 Each Candidate is embedded like a Taste signal and scored by its similarity to the nearest
 videos you watched most of or liked, recent ones counting more (Barely watched ones don't
-count), plus small boosts for your top channels and for being listed by several sources. The
-list is varied: at most 2 per channel, at most 3 per Theme, and 2 slots for channels you have
-never watched; a limit is lifted only when 10 can't be filled otherwise. If the embedding model
+count), plus small boosts for your top channels and for being listed by several sources.
+
+With a Request, Candidates that fit it come first, ordered by taste; the rest only fill the
+list. A Candidate fits when its similarity to the Request plus a bonus for its place in the
+search results (0.4 for the top result, falling to 0 at place 20) reaches 0.4: short Requests
+match weakly by similarity alone. Without vectors, the searched Candidates fit. If the search
+fails (quota used up, no key), the other sources still answer, with a notice.
+
+The list is varied: at most 2 per channel, at most 3 per Theme (no Theme limit with a
+Request), and 2 slots for channels you have never watched; a limit is lifted only when 10
+can't be filled otherwise. If the embedding model
 is unavailable, Candidates come in YouTube's order, with a notice. The tool description tells
 Claude to show about 5 and apply nuances (e.g. "no race recaps") itself. Every tunable number
 is in `SuggestSettings` (`src/youtube_mcp/suggest.py`); the ranking itself (`suggest.rank`)
