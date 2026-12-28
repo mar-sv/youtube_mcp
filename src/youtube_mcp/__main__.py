@@ -15,6 +15,7 @@ from youtube_mcp.local_embedder import LocalEmbedder, default_cache_dir
 from youtube_mcp.server import create_server
 from youtube_mcp.session import FirefoxSession
 from youtube_mcp.store import Store, default_path
+from youtube_mcp.suggest import SuggestSettings
 
 
 def main() -> None:
@@ -34,6 +35,8 @@ def main() -> None:
         clock=lambda: datetime.now(UTC),
         embedder=embedder,
         runner=thread_runner,
+        # Off until it beats YouTube's own order in a blind rating test (ADR 0005).
+        suggest=SuggestSettings() if _on(os.environ.get("YOUTUBE_MCP_SUGGESTIONS")) else None,
     )
     port = os.environ.get("YOUTUBE_MCP_HTTP_PORT")
     if not port:
@@ -49,6 +52,10 @@ def main() -> None:
         path=os.environ.get("YOUTUBE_MCP_HTTP_PATH") or "/mcp",
         allowed_hosts=[h.strip() for h in hosts.split(",") if h.strip()] or None,
     )
+
+
+def _on(setting: str | None) -> bool:
+    return (setting or "").strip().casefold() in {"1", "true", "yes", "on"}
 
 
 if __name__ == "__main__":

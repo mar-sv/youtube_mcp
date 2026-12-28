@@ -27,10 +27,32 @@ MESSAGES = [
 TIMEOUT_SECONDS = 60
 
 
-def test_stdout_is_pure_json_rpc_and_lists_tools(tmp_path: Path):
+TOOLS = {
+    "get_home_feed",
+    "get_liked",
+    "get_recent_watch_history",
+    "get_taste_profile",
+    "get_up_next",
+    "get_video",
+    "refresh",
+    "search_history",
+    "search_youtube",
+}
+
+
+@pytest.mark.parametrize(
+    ("suggestions", "expected"),
+    [(None, TOOLS), ("0", TOOLS), ("1", TOOLS | {"suggest_videos"})],
+)
+def test_stdout_is_pure_json_rpc_and_lists_tools(
+    tmp_path: Path, suggestions: str | None, expected: set[str]
+):
     # HF_HUB_OFFLINE: the embedding model must not download here; it fails to load instead.
     env = {**os.environ, "USERPROFILE": str(tmp_path), "HOME": str(tmp_path), "HF_HUB_OFFLINE": "1"}
     env.pop("YOUTUBE_API_KEY", None)
+    env.pop("YOUTUBE_MCP_SUGGESTIONS", None)
+    if suggestions is not None:
+        env["YOUTUBE_MCP_SUGGESTIONS"] = suggestions
     proc = subprocess.Popen(
         [sys.executable, "-m", "youtube_mcp"],
         stdin=subprocess.PIPE,
@@ -78,15 +100,5 @@ def test_stdout_is_pure_json_rpc_and_lists_tools(tmp_path: Path):
 
     assert all(r.get("jsonrpc") == "2.0" for r in responses)
     tools = next(r for r in responses if r.get("id") == 2)["result"]["tools"]
-    assert {t["name"] for t in tools} == {
-        "get_home_feed",
-        "get_liked",
-        "get_recent_watch_history",
-        "get_taste_profile",
-        "get_up_next",
-        "get_video",
-        "refresh",
-        "search_history",
-        "search_youtube",
-    }
+    assert {t["name"] for t in tools} == expected
     assert (tmp_path / ".youtube_mcp" / "youtube_mcp.db").exists()

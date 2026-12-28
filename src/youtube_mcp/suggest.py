@@ -1,0 +1,313 @@
+"""Suggestions: Candidates ranked by taste, then picked for variety (ADR 0005).
+
+Pure: no I/O, no clock. The server gathers Candidates and builds the Taste; the replay
+scripts run the same `rank` on stored Candidates, varying `SuggestSettings`.
+"""
+
+from collections import Counter
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+
+import numpy as np
+from numpy.typing import NDArray
+
+from youtube_mcp.data_api import VideoDetails
+from youtube_mcp.session import is_music_play
+from youtube_mcp.shorts import is_short
+from youtube_mcp.store import Liked, Watched
+from youtube_mcp.themes import ATTACH_SIMILARITY
+
+HOME_FEED = "home feed"
+"""The source name of the home feed."""
+
+
+def up_next_source(title: str) -> str:
+    """The source name of the Up next of a watched video titled `title`."""
+    return f"Up next of “{title}”"
+
+
+@dataclass(frozen=True)
+class SuggestSettings:
+    """Every tunable number of suggest_videos, in one place for the replay script to vary."""
+
+    count: int = 10
+    """Suggestions returned."""
+    per_channel: int = 2
+    """At most this many Suggestions per channel, unless `count` can't be filled otherwise."""
+    per_theme: int = 3
+    """At most this many Suggestions per Theme, unless `count` can't be filled otherwise."""
+    new_channel_slots: int = 2
+    """Slots kept for channels never watched or liked, when such Candidates exist."""
+    watched_most_of: int = 50
+    """A Watch history entry with at least this Watch progress (%) shapes the taste, and
+    seeds Up next. Liked videos always shape it."""
+    neighbours: int = 5
+    """A Candidate's similarity is the mean of its this many best weighted similarities to
+    the videos shaping the taste."""
+    recency_half_life: float = 250
+    """A video this many entries below the newest (Watch history or Liked videos) weighs
+    half as much above `recency_floor`."""
+    recency_floor: float = 0.5
+    """The weight of the oldest videos: old favourites still count, recent ones more."""
+    favourite_channel_boost: float = 0.05
+    """Added for a Candidate from a top channel of the taste profile."""
+    source_boost: float = 0.03
+    """Added for each source past the first that lists a Candidate."""
+    theme_similarity: float = ATTACH_SIMILARITY
+    """A Candidate belongs to the Theme whose centroid it is most similar to, at least this."""
+    close_similarity: float = 0.5
+    """A reason calls a Candidate close to its nearest video at this similarity or more."""
+    up_next_seeds: int = 3
+    """Up next is read for this many of the latest videos watched most of."""
+    time_limit_seconds: float = 30
+    """The whole call answers within about this long; only the one-time first import of the
+    Watch history is not covered. Whatever is late then is skipped (a refresh, a source,
+    Candidates' details, ranking by taste) and named in the notice."""
+    refresh_seconds: float = 10
+    """The refresh of the Taste signals gets this long; then stored data serves."""
+    finish_seconds: float = 5
+    """Kept from the time limit for Candidates' details and embedding: sources unanswered
+    by `time_limit_seconds - finish_seconds` are skipped."""
+    poll_seconds: float = 0.1
+    """How often the clock is checked against the time limit while waiting."""
+
+
+@dataclass(frozen=True)
+class Candidate:
+    """A video being considered, with every source that listed it and its place (0 = top)
+    in each, in source order. `vector` is None when it couldn't be embedded."""
+
+    video: VideoDetails
+    places: Mapping[str, int]
+    vector: NDArray[np.float32] | None = None
+
+
+@dataclass(frozen=True)
+class TasteVideo:
+    """A video that shapes the taste: watched most of, or liked."""
+
+    id: str
+    title: str
+    liked: bool
+    weight: float
+    vector: NDArray[np.float32]
+
+
+@dataclass(frozen=True)
+class Taste:
+    videos: Sequence[TasteVideo]
+    favourite_channels: frozenset[str]
+    """The taste profile's top channels."""
+    known_channels: frozenset[str]
+    """Every channel in the Watch history or Liked videos."""
+    themes: Sequence[NDArray[np.float32]] = field(default=())
+    """Each Theme's centroid."""
+
+
+@dataclass(frozen=True)
+class Ranked:
+    candidate: Candidate
+    score: float | None
+    """None when ranked in source order (no vectors)."""
+    reason: str
+
+
+def watched_most_of(video: Watched, settings: SuggestSettings) -> bool:
+    """Whether a Watch history entry was watched most of: a regular video (not a Short or
+    Music play) with a Watch progress of at least `settings.watched_most_of`."""
+    return (
+        not video.short
+        and not is_music_play(video.channel, video.url)
+        and video.watched_percent is not None
+        and video.watched_percent >= settings.watched_most_of
+    )
+
+
+def build_taste(
+    watched: Sequence[Watched],
+    liked: Sequence[Liked],
+    vectors: Mapping[str, NDArray[np.float32]],
+    favourite_channels: Iterable[str],
+    themes: Sequence[NDArray[np.float32]],
+    settings: SuggestSettings,
+) -> Taste:
+    """The Taste from the Watch history (newest first) and Liked videos (most recently
+    liked first): videos watched most of and Liked videos with a vector, weighted by
+    recency. Barely watched entries, Shorts and Music plays don't shape it."""
+    shaping: dict[str, TasteVideo] = {}
+
+    def add(video: Watched | Liked, rank: int, is_liked: bool) -> None:
+        if video.id not in vectors:
+            return
+        decay = 0.5 ** (rank / settings.recency_half_life)
+        weight = settings.recency_floor + (1 - settings.recency_floor) * decay
+        if old := shaping.get(video.id):
+            weight, is_liked = max(weight, old.weight), is_liked or old.liked
+        shaping[video.id] = TasteVideo(
+            video.id, video.title, is_liked, weight, _unit(vectors[video.id])
+        )
+
+    for rank, w in enumerate(watched):
+        if watched_most_of(w, settings):
+            add(w, rank, False)
+    for rank, v in enumerate(liked):
+        if not is_short(v.url, v.duration_seconds) and not is_music_play(v.channel, v.url):
+            add(v, rank, True)
+    return Taste(
+        videos=list(shaping.values()),
+        favourite_channels=frozenset(favourite_channels),
+        known_channels=frozenset(v.channel for v in [*watched, *liked]),
+        themes=[_unit(t) for t in themes],
+    )
+
+
+def rank(candidates: Sequence[Candidate], taste: Taste, settings: SuggestSettings) -> list[Ranked]:
+    """Up to `settings.count` Candidates, best first, picked for variety.
+
+    By taste when the Taste has videos and every Candidate a vector; otherwise in source
+    order (best place in any source, then the order Candidates are given in).
+    """
+    by_taste = bool(taste.videos) and all(c.vector is not None for c in candidates)
+    scored = _scored(candidates, taste, settings) if by_taste and candidates else None
+    if scored is None:
+        order = sorted(range(len(candidates)), key=lambda i: (_best_place(candidates[i]), i))
+        themes: list[int | None] = [None] * len(candidates)
+    else:
+        order = sorted(range(len(candidates)), key=lambda i: (-scored.scores[i], i))
+        themes = scored.themes
+    new = [c.video.channel not in taste.known_channels for c in candidates]
+    picked = _pick(candidates, order, themes, new, settings)
+    return [
+        Ranked(
+            candidates[i],
+            None if scored is None else float(scored.scores[i]),
+            _reason(candidates[i], i, scored, new[i], over, settings),
+        )
+        for i, over in picked
+    ]
+
+
+@dataclass(frozen=True)
+class _Scores:
+    scores: NDArray[np.float64]
+    themes: list[int | None]
+    nearest: list[TasteVideo]
+    similarity: list[float]
+    favourite: list[bool]
+
+
+def _scored(candidates: Sequence[Candidate], taste: Taste, settings: SuggestSettings) -> _Scores:
+    matrix = np.stack([_unit(c.vector) for c in candidates])
+    shaping = np.stack([v.vector for v in taste.videos])
+    weights = np.array([v.weight for v in taste.videos])
+    similarity = matrix.astype(np.float64) @ shaping.T.astype(np.float64)
+    weighted = similarity * weights
+    k = min(settings.neighbours, weighted.shape[1])
+    top = -np.sort(-weighted, axis=1)[:, :k]
+    nearest = weighted.argmax(axis=1)
+    favourite = [c.video.channel in taste.favourite_channels for c in candidates]
+    scores = (
+        top.mean(axis=1)
+        + settings.favourite_channel_boost * np.array(favourite, dtype=np.float64)
+        + settings.source_boost * np.array([len(c.places) - 1 for c in candidates])
+    )
+    themes: list[int | None] = [None] * len(candidates)
+    if taste.themes:
+        fit = matrix @ np.stack(taste.themes).T
+        for i, row in enumerate(fit):
+            best = int(row.argmax())
+            if row[best] >= settings.theme_similarity:
+                themes[i] = best
+    return _Scores(
+        scores=scores,
+        themes=themes,
+        nearest=[taste.videos[int(n)] for n in nearest],
+        similarity=[float(similarity[i, n]) for i, n in enumerate(nearest)],
+        favourite=favourite,
+    )
+
+
+def _pick(
+    candidates: Sequence[Candidate],
+    order: list[int],
+    themes: list[int | None],
+    new: list[bool],
+    settings: SuggestSettings,
+) -> list[tuple[int, str | None]]:
+    """(index, limit it went over or None) of the picked Candidates, in `order`.
+
+    Up to `new_channel_slots` of the best never-watched-channel Candidates first, then the
+    best of the rest within the limits; the Theme limit, then the channel limit, are lifted
+    only when `count` can't be filled otherwise."""
+    picked: dict[int, str | None] = {}
+    channels: Counter[str] = Counter()
+    per_theme: Counter[int] = Counter()
+
+    def over(i: int, channel_limit: bool, theme_limit: bool) -> str | None:
+        theme = themes[i]
+        if channel_limit and channels[candidates[i].video.channel] >= settings.per_channel:
+            return "channel"
+        if theme_limit and theme is not None and per_theme[theme] >= settings.per_theme:
+            return "Theme"
+        return None
+
+    def take(i: int, went_over: str | None) -> None:
+        picked[i] = went_over
+        channels[candidates[i].video.channel] += 1
+        if (theme := themes[i]) is not None:
+            per_theme[theme] += 1
+
+    new_taken = 0
+    for i in order:
+        if new_taken >= min(settings.new_channel_slots, settings.count):
+            break
+        if new[i] and over(i, True, True) is None:
+            take(i, None)
+            new_taken += 1
+    for channel_limit, theme_limit in ((True, True), (True, False), (False, False)):
+        for i in order:
+            if len(picked) >= settings.count:
+                break
+            if i not in picked and over(i, channel_limit, theme_limit) is None:
+                take(i, over(i, True, True))
+    return [(i, picked[i]) for i in order if i in picked]
+
+
+def _reason(
+    candidate: Candidate,
+    i: int,
+    scored: _Scores | None,
+    new: bool,
+    went_over: str | None,
+    settings: SuggestSettings,
+) -> str:
+    parts = []
+    if scored is None:
+        parts.append("YouTube's order (not ranked by taste)")
+    else:
+        nearest = scored.nearest[i]
+        verb = "liked" if nearest.liked else "watched"
+        if scored.similarity[i] >= settings.close_similarity:
+            parts.append(f"Close to “{nearest.title}”, which you {verb}")
+        else:
+            parts.append(f"Only loosely like what you watch (nearest: “{nearest.title}”)")
+        if scored.favourite[i]:
+            parts.append(f"{candidate.video.channel} is one of your top channels")
+    if new:
+        parts.append("a channel you have never watched")
+    sources = ", ".join(f"{name} #{place + 1}" for name, place in candidate.places.items())
+    parts.append(f"listed in {sources}")
+    if went_over:
+        parts.append(f"added past the per-{went_over} limit to fill the list")
+    return "; ".join(parts)
+
+
+def _best_place(candidate: Candidate) -> int:
+    return min(candidate.places.values())
+
+
+def _unit(vector: NDArray[np.float32] | None) -> NDArray[np.float32]:
+    assert vector is not None
+    v = np.asarray(vector, np.float32)
+    norm = float(np.linalg.norm(v))
+    return v / norm if norm else v
