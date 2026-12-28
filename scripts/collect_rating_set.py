@@ -61,7 +61,7 @@ def main(
 ) -> None:
     """Tests pass fakes; otherwise the real adapters are used."""
     home = default_path().parent
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     parser.add_argument("--requests", type=Path, default=home / "rating_requests.txt")
     parser.add_argument("--store", type=Path, default=default_path(), help="the live Store")
     parser.add_argument("--out", type=Path, default=home / "rating_set")

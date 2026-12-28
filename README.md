@@ -100,6 +100,38 @@ Claude to show about 5 and apply nuances (e.g. "no race recaps") itself. Every t
 is in `SuggestSettings` (`src/youtube_mcp/suggest.py`); the ranking itself (`suggest.rank`)
 does no I/O, so scripts can rerun it on stored Candidates.
 
+### Blind rating set (measuring `suggest_videos`)
+
+Two scripts build the blind rating test of ADR 0005. Everything they write stays in
+`~/.youtube_mcp/rating_set/` (they refuse a folder inside the repo): it is personal data.
+
+1. Write your Requests to `~/.youtube_mcp/rating_requests.txt`, one per line, e.g. 6 of
+   them; a line with just `-` means no Request; blank lines and `#` lines are ignored.
+2. Collect: `uv run python -m scripts.collect_rating_set`. For each Request it gathers
+   Candidates exactly as `suggest_videos` does (home feed, Up next, one YouTube search per
+   Request: 100 quota units each; Seen and Liked videos and Shorts left out) and keeps
+   about 20: YouTube's own top 5 (home feed without a Request, search with one), the
+   current ranking's picks, then random others. It stores their details, sources and
+   vectors in `set.json`, and a frozen copy of the Store as `store.db`. The live Store is
+   only read, through a read-only connection, so the server can keep running. It needs
+   the logged-in Firefox profile, `YOUTUBE_API_KEY` and the embedding model, as the server
+   does. An existing set is never replaced unless you pass `--overwrite`, which also
+   deletes its Ratings. Options: `--requests`, `--store`, `--out`, `--per-request`,
+   `--baseline`.
+3. Rate: `uv run python -m scripts.rate --port 8765`, then open the printed URL
+   (`http://127.0.0.1:8765/`). Each page shows a Request, then one Candidate's thumbnail,
+   title, channel, length and short description, never where it came from, in a shuffled
+   order. Answer with a tap or keys 1-4 (would watch / wouldn't, new to me / knew it);
+   ← and → move between items. Each answer is saved at once to `ratings.json`; stop
+   whenever you like (Ctrl+C), and the next start continues where you stopped, in the same
+   order. To change an answer, go back to it and answer again. The page listens on
+   127.0.0.1 only; without `--port` it picks a free port.
+
+From your phone or laptop when the scripts run on another machine (e.g. the VM), use an
+SSH tunnel instead of opening the port: `ssh -L 8765:127.0.0.1:8765 user@vm`, start
+`uv run python -m scripts.rate --port 8765` there, and open `http://localhost:8765/`
+locally. On a phone, an SSH client with port forwarding (e.g. Termius) does the same.
+
 ### Known limitations
 
 - Incremental refresh stops after 20 consecutive already-stored entries. If, between two
