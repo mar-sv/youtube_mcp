@@ -1,8 +1,10 @@
 """suggest_videos through the MCP interface: Candidates from the home feed and Up next,
 ranked by taste, with variety limits."""
 
+import sqlite3
 import threading
 from collections.abc import Callable, Iterable, Iterator, Sequence
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -62,6 +64,7 @@ async def test_the_tool_is_off_unless_turned_on(make_server: MakeServer):
     assert "suggest_videos" not in off
     tool = tools["suggest_videos"]
     assert tool.description and "about 5" in tool.description
+    assert "offered 3 times" in tool.description and "30 days" in tool.description
     assert tool.annotations is not None and tool.annotations.read_only_hint is True
     props = tool.input_schema["properties"]
     assert set(props) == {"max_minutes"}
@@ -552,3 +555,111 @@ async def test_the_theme_limit_is_lifted_when_the_list_cant_be_filled_otherwise(
     assert len(found["items"]) == 7
     filled = [i["id"] for i in found["items"] if "per-Theme limit" in i["reason"]]
     assert filled == ["runs0000003", "runs0000004"]
+
+
+async def test_a_video_offered_three_times_rests_for_30_days_then_counts_afresh(
+    make_server: MakeServer, session: FakeSession, clock: FakeClock
+):
+    api = feed(session, cand("home0000001", "Home"), cand("home0000002", "Other"))
+    async with Client(make_server(api, suggest=ON)) as c:
+        offered = [ids(await suggest(c)) for _ in range(3)]
+        session.home = session.home[:1]
+        resting = await suggest(c)
+        clock.advance(days=30, seconds=-1)
+        still = await suggest(c)
+        clock.advance(seconds=1)
+        back = [ids(await suggest(c)) for _ in range(3)]
+        again = await suggest(c)
+
+    assert offered == [["home0000001", "home0000002"]] * 3
+    assert ids(resting) == [] and "1 resting" in resting["hint"]
+    assert ids(still) == []
+    assert back == [["home0000001"]] * 3  # a fresh count: not hidden at once
+    assert ids(again) == []
+
+
+async def test_every_returned_suggestion_counts_as_offered_not_only_those_shown(
+    make_server: MakeServer, session: FakeSession
+):
+    cands = [cand(f"home{n:07d}", f"Clip subject{n}", f"Channel {n}") for n in range(12)]
+    async with Client(make_server(feed(session, *cands), suggest=ON)) as c:
+        offered = [ids(await suggest(c)) for _ in range(3)]
+        after = await suggest(c)
+
+    assert all(len(o) == 10 for o in offered)
+    assert set(ids(after)) == {e.id for e, _ in cands} - set(offered[0])
+    assert "10 resting after 3 offers" in after["hint"]
+
+
+async def test_the_offers_survive_a_restart(make_server: MakeServer, session: FakeSession):
+    api = feed(session, cand("home0000001", "Home"), cand("home0000002", "Other"))
+    async with Client(make_server(api, suggest=ON)) as c:
+        await suggest(c)
+        await suggest(c)
+    async with Client(make_server(api, suggest=ON)) as c:
+        third = await suggest(c)
+    async with Client(make_server(api, suggest=ON)) as c:
+        after = await suggest(c)
+
+    assert ids(third) == ["home0000001", "home0000002"]
+    assert ids(after) == []
+
+
+async def test_a_resting_video_leaves_its_channel_and_similar_videos_alone(
+    make_server: MakeServer, session: FakeSession
+):
+    session.watch(*(watched(n, f"Trail running day {n}") for n in range(3)))
+    rest = cand("runs0000001", "Ultra marathon in the mountains", "Hill Runner")
+    api = feed(session, cand("other000001", "Assembling a desk"), rest)
+    async with Client(make_server(api, suggest=ON)) as c:
+        for _ in range(3):
+            await suggest(c)
+        api = feed(
+            session,
+            cand("other000002", "City walk at night"),
+            rest,
+            cand("runs0000002", "Ultra marathon in the hills", "Hill Runner"),
+        )
+    async with Client(make_server(api, suggest=ON)) as c:
+        found = await suggest(c)
+
+    assert ids(found) == ["runs0000002", "other000002"]
+    assert "Close to “Trail running day" in found["items"][0]["reason"]
+
+
+async def test_a_store_from_before_the_log_opens_and_keeps_its_data(
+    make_server: MakeServer, session: FakeSession, tmp_path: Path
+):
+    db = sqlite3.connect(tmp_path / "youtube_mcp.db")
+    with db:
+        db.executescript(BEFORE_THE_LOG)
+        db.execute(
+            "INSERT INTO watch_history (seq, id, title, channel, url, watched_at, short) VALUES "
+            "(1, 'seen0000001', 'Seen it', 'Old Channel', "
+            "'https://www.youtube.com/watch?v=seen0000001', '2025-12-01T00:00:00+00:00', 0)"
+        )
+    db.close()
+    api = feed(session, (watched(1, "Seen it"), video("seen0000001")), cand("home0000001", "New"))
+    async with Client(make_server(api, suggest=ON)) as c:
+        found = [await suggest(c) for _ in range(4)]
+
+    assert [ids(f) for f in found] == [["home0000001"]] * 3 + [[]]
+    assert "1 Seen or liked" in found[0]["hint"]
+
+
+BEFORE_THE_LOG = """
+CREATE TABLE watch_history (
+    seq INTEGER PRIMARY KEY,
+    id TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    channel TEXT NOT NULL,
+    url TEXT NOT NULL,
+    duration_seconds INTEGER,
+    watched_at TEXT NOT NULL,
+    watched_on TEXT,
+    short INTEGER NOT NULL DEFAULT 0,
+    watched_percent INTEGER
+);
+CREATE TABLE marks (name TEXT PRIMARY KEY);
+"""
+"""Part of the Store schema before the Suggestion log (the rest is created on open)."""

@@ -56,6 +56,10 @@ _Avoid_: Result, option
 A Candidate the server actually offered the user.
 _Avoid_: Recommendation, pick
 
+**Resting video**:
+A video offered as a Suggestion 3 times without being watched or getting Feedback: hidden for 30 days from the last offer, then counted afresh. Not a dislike: its channel and similar videos are unaffected.
+_Avoid_: Ignored, blocked
+
 **Find**:
 A Suggestion the user would watch and didn't already know about. What suggestions aim for; a familiar channel or subject can still give one.
 _Avoid_: Hit, discovery

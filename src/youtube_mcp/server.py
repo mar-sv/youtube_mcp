@@ -51,6 +51,7 @@ from youtube_mcp.suggest import (
     Taste,
     build_taste,
     rank,
+    resting,
     up_next_source,
     watched_most_of,
 )
@@ -1025,7 +1026,9 @@ Suggestions, best first, each with a reason.
 Candidates come from the user's home feed and from Up next of the {seeds} latest videos
 they watched most of. Seen videos and Shorts are left out; with max_minutes, so are longer
 videos and those of unknown length. The list is varied: at most {per_channel} per channel,
-at most {per_theme} per Theme, and {new_slots} slots for channels never watched.
+at most {per_theme} per Theme, and {new_slots} slots for channels never watched. A video
+offered {rest_after} times without being watched rests for {rest_days} days: this is not a
+dislike, and its channel and similar videos are unaffected.
 
 Show the user about 5 of them, picking yourself and applying any nuances they asked for
 (e.g. "no race recaps", "something recent") from titles, descriptions and publish dates;
@@ -1108,6 +1111,8 @@ def _add_suggest_videos(
             per_channel=settings.per_channel,
             per_theme=settings.per_theme,
             new_slots=settings.new_channel_slots,
+            rest_after=settings.rest_after_offers,
+            rest_days=f"{settings.rest_days:g}",
             seconds=f"{settings.time_limit_seconds:g}",
         ),
         annotations=ToolAnnotations(
@@ -1173,6 +1178,11 @@ def _add_suggest_videos(
         left_out["Seen or liked"] = len(known)
         ids = [i for i in places if i not in known and i not in linked_shorts]
         left_out["Shorts"] = sum(i not in known for i in linked_shorts)
+        rested = resting(
+            ((s.video_id, s.offered_at) for s in store.logged_suggestions(ids)), start, settings
+        )
+        ids = [i for i in ids if i not in rested]
+        left_out[f"resting after {settings.rest_after_offers} offers"] = len(rested)
         details: dict[str, VideoDetails] = {}
         if ids:
             fetching = started(lambda: get_details(ids))
@@ -1229,6 +1239,8 @@ def _add_suggest_videos(
                 )
         candidates = [Candidate(d, places[d.id], v) for d, v in zip(videos, vectors, strict=True)]
         ranked = rank(candidates, current, settings)
+        # Every returned Suggestion, shown or not; request: None when none was given.
+        store.log_suggestions([r.candidate.video.id for r in ranked], None, clock())
         counts = [f"{n} {what}" for what, n in left_out.items() if n]
         return SuggestionList(
             items=[
