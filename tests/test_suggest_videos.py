@@ -2,11 +2,13 @@
 ranked by taste, with variety limits."""
 
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator, Sequence
 
+import numpy as np
 import pytest
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
+from numpy.typing import NDArray
 
 from tests.conftest import MakeServer
 from tests.fakes import (
@@ -333,7 +335,116 @@ async def test_a_slow_source_cannot_hold_the_call_past_the_time_limit(
 
     assert answered
     assert ids(found) == ["home0000001"]
-    assert "Up next of “Mostly watched A” (no answer within 30 s)" in found["notice"]
+    assert "Up next of “Mostly watched A” (no answer in time)" in found["notice"]
+
+
+class Hang:
+    """Once armed, takes `seconds` on the fake clock, then hangs until released."""
+
+    def __init__(self, clock: FakeClock, seconds: float):
+        self.clock, self.seconds = clock, seconds
+        self.armed = False
+        self.release = threading.Event()
+
+    def __call__(self) -> None:
+        if self.armed:
+            self.clock.advance(seconds=self.seconds)
+            self.release.wait(timeout=10)
+
+
+class SlowHistory(FakeSession):
+    def __init__(self, hang: Hang):
+        super().__init__()
+        self.hang = hang
+
+    def watch_history(self) -> Iterator[HistoryEntry]:
+        self.hang()
+        yield from super().watch_history()
+
+
+class SlowDataApi(FakeDataApi):
+    def __init__(self, hang: Hang, videos: Iterable[VideoDetails]):
+        super().__init__(videos)
+        self.hang = hang
+
+    def get_videos(self, ids: list[str]) -> list[VideoDetails]:
+        self.hang()
+        return super().get_videos(ids)
+
+
+class SlowEmbedder(FakeEmbedder):
+    def __init__(self, hang: Hang):
+        super().__init__()
+        self.hang = hang
+
+    def embed(self, texts: Sequence[str]) -> NDArray[np.float32]:
+        self.hang()
+        return super().embed(texts)
+
+
+async def test_a_slow_refresh_is_left_running_and_stored_data_serves(
+    make_server: MakeServer, clock: FakeClock
+):
+    hang = Hang(clock, 11)
+    slow = SlowHistory(hang)
+    slow.watch(watched(1, "Mostly watched A"))
+    api = feed(slow, cand("home0000001", "Home"))
+    try:
+        async with Client(make_server(api, session_=slow, suggest=ON)) as c:
+            await suggest(c)  # the first import, not covered by the time limit
+            clock.advance(hours=2)
+            hang.armed = True
+            found = await suggest(c)
+            answered = not hang.release.is_set()
+    finally:
+        hang.release.set()
+
+    assert answered
+    assert ids(found) == ["home0000001"]
+    assert "Refreshing the Taste signals took too long" in found["notice"]
+
+
+async def test_details_arriving_too_late_leave_their_candidates_out(
+    make_server: MakeServer, session: FakeSession, clock: FakeClock
+):
+    hang = Hang(clock, 31)
+    first, second = cand("home0000001", "Home"), cand("home0000002", "Later")
+    api = SlowDataApi(hang, [first[1], second[1]])
+    session.home = [first[0]]
+    try:
+        async with Client(make_server(api, suggest=ON)) as c:
+            await suggest(c)  # caches the first one's details
+            session.home = [first[0], second[0]]
+            hang.armed = True
+            found = await suggest(c)
+            answered = not hang.release.is_set()
+    finally:
+        hang.release.set()
+
+    assert answered
+    assert ids(found) == ["home0000001"]
+    assert "details of 1 Candidates didn't arrive in time" in found["notice"]
+
+
+async def test_embedding_too_slow_falls_back_to_source_order(
+    make_server: MakeServer, session: FakeSession, clock: FakeClock
+):
+    hang = Hang(clock, 31)
+    session.watch(*(watched(n, f"Trail running day {n}") for n in range(3)))
+    api = feed(session, cand("other000001", "Desk"), cand("runs0000001", "Marathon"))
+    try:
+        async with Client(make_server(api, embedder_=SlowEmbedder(hang), suggest=ON)) as c:
+            ranked = await suggest(c)
+            hang.armed = True
+            fallback = await suggest(c)
+            answered = not hang.release.is_set()
+    finally:
+        hang.release.set()
+
+    assert answered
+    assert ids(ranked) == ["runs0000001", "other000001"]
+    assert ids(fallback) == ["other000001", "runs0000001"]
+    assert "embedding the Candidates took too long" in fallback["notice"]
 
 
 async def test_without_the_embedder_candidates_come_in_source_order_with_a_notice(
@@ -393,3 +504,51 @@ async def test_suggesting_starts_no_background_job_when_no_taste_signal_changed(
         await suggest(c)
 
     assert runner.jobs == jobs
+
+
+async def test_a_top_channel_lifts_a_candidate_and_says_so(
+    make_server: MakeServer, session: FakeSession
+):
+    session.watch(*(watched(n, f"Clip subject{20 + n}", "Favourite") for n in range(3)))
+    api = feed(
+        session,
+        cand("othr0000001", "Clip subject1", "Other"),
+        cand("fave0000001", "Clip subject2", "Favourite"),
+    )
+    async with Client(make_server(api, suggest=ON)) as c:
+        found = await suggest(c)
+
+    assert ids(found) == ["fave0000001", "othr0000001"]
+    assert "Favourite is one of your top channels" in found["items"][0]["reason"]
+    assert "top channels" not in found["items"][1]["reason"]
+
+
+async def test_a_candidate_listed_by_several_sources_ranks_higher(
+    make_server: MakeServer, session: FakeSession
+):
+    session.watch(watched(1, "Mostly watched A"))
+    session.up_next_lists = {"seen0000001": [up_next("both0000001")]}
+    api = feed(
+        session,
+        cand("home0000001", "Clip subject1"),
+        cand("both0000001", "Clip subject2"),
+    )
+    async with Client(make_server(api, suggest=ON)) as c:
+        found = await suggest(c)
+
+    assert ids(found) == ["both0000001", "home0000001"]
+
+
+async def test_the_theme_limit_is_lifted_when_the_list_cant_be_filled_otherwise(
+    make_server: MakeServer, session: FakeSession
+):
+    session.watch(*(watched(n, f"Trail running day {n}", f"Runner {n}") for n in range(7)))
+    session.watch(*(watched(10 + n, f"Sourdough bread {n}", "Baker") for n in range(5)))
+    runs = [cand(f"runs{n:07d}", f"Ultra marathon {n}", f"Runner {n}") for n in range(5)]
+    others = [cand(f"othr{n:07d}", f"Clip subject{n}", f"Runner {n}") for n in range(2)]
+    async with Client(make_server(feed(session, *runs, *others), suggest=ON)) as c:
+        found = await suggest(c)
+
+    assert len(found["items"]) == 7
+    filled = [i["id"] for i in found["items"] if "per-Theme limit" in i["reason"]]
+    assert filled == ["runs0000003", "runs0000004"]

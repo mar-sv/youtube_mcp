@@ -3,12 +3,12 @@
 import logging
 import threading
 from collections import Counter
-from collections.abc import Callable
-from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
+from collections.abc import Callable, Iterable
+from concurrent.futures import FIRST_COMPLETED, Future, wait
 from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
 from itertools import batched, islice
-from typing import Annotated
+from typing import Annotated, TypeVar
 
 import numpy as np
 from fastmcp import FastMCP
@@ -59,6 +59,9 @@ from youtube_mcp.themes import Theme, themes_with_members
 from youtube_mcp.video_ids import parse_video_id
 
 Clock = Callable[[], datetime]
+T = TypeVar("T")
+_Sources = dict[str, list[tuple[str, bool]]]
+"""Each answering source's (video id, linked as a Short) list, best first, by name."""
 
 log = logging.getLogger(__name__)
 
@@ -1044,45 +1047,49 @@ def _add_suggest_videos(
 ) -> None:
     """Register suggest_videos: gather Candidates (I/O), then `suggest.rank` (pure)."""
 
-    def read_sources(seeds: list[Watched]) -> tuple[dict[str, list[tuple[str, bool]]], list[str]]:
-        """Each source's (video id, linked as a Short) list, best first, read in parallel,
-        with why each skipped source was skipped. Sources unanswered by the time limit
-        are skipped; their threads are left to finish on their own."""
+    def started(job: Callable[[], T]) -> "Future[T]":
+        """`job` running in a daemon thread: one that hangs never delays the server's exit."""
+        future: Future[T] = Future()
 
-        def home() -> list[tuple[str, bool]]:
-            with closing(session.home_feed()) as entries:
-                feed = list(islice(entries, HOME_FEED_ENTRIES))
-            if not feed:
-                raise SessionExpired()  # a logged-in home feed is never empty
-            return [(e.id, is_short(e.url, e.duration_seconds)) for e in feed]
+        def run() -> None:
+            try:
+                future.set_result(job())
+            except BaseException as e:
+                future.set_exception(e)
 
-        def up_next(seed: Watched) -> Callable[[], list[tuple[str, bool]]]:
-            def read() -> list[tuple[str, bool]]:
-                found = [(e.id, e.short) for e in session.up_next(seed.id) if e.id != seed.id]
-                if not found:
-                    raise UpNextUnavailable("it listed no other videos")
-                return found
+        threading.Thread(target=run, name="youtube-mcp-suggest", daemon=True).start()
+        return future
 
-            return read
-
-        jobs = {HOME_FEED: home}
-        for seed in seeds:
-            jobs.setdefault(up_next_source(seed.title), up_next(seed))  # same title: read once
-        deadline = clock() + timedelta(seconds=settings.time_limit_seconds)
-        pool = ThreadPoolExecutor(max_workers=len(jobs), thread_name_prefix="youtube-mcp-source")
-        futures: dict[str, Future[list[tuple[str, bool]]]] = {
-            name: pool.submit(job) for name, job in jobs.items()
-        }
-        pool.shutdown(wait=False, cancel_futures=True)
-        pending = set(futures.values())
+    def wait_until(deadline: datetime, futures: Iterable[Future]) -> None:
+        """Wait until every one of `futures` is done or `deadline` passes on the clock; at
+        least one poll, so that a quick job started just past the deadline still counts."""
+        _, pending = wait(set(futures), timeout=settings.poll_seconds)
         while pending and clock() < deadline:
             _, pending = wait(pending, timeout=settings.poll_seconds, return_when=FIRST_COMPLETED)
-        answers: dict[str, list[tuple[str, bool]]] = {}
+
+    def home() -> list[tuple[str, bool]]:
+        with closing(session.home_feed()) as entries:
+            feed = list(islice(entries, HOME_FEED_ENTRIES))
+        if not feed:
+            raise SessionExpired()  # a logged-in home feed is never empty
+        return [(e.id, is_short(e.url, e.duration_seconds)) for e in feed]
+
+    def up_next(seed: Watched) -> Callable[[], list[tuple[str, bool]]]:
+        def read() -> list[tuple[str, bool]]:
+            found = [(e.id, e.short) for e in session.up_next(seed.id) if e.id != seed.id]
+            if not found:
+                raise UpNextUnavailable("it listed no other videos")
+            return found
+
+        return read
+
+    def collected(futures: dict[str, Future[list[tuple[str, bool]]]]) -> tuple[_Sources, list[str]]:
+        """The answers of the sources that answered, and why each other one was skipped."""
+        answers: _Sources = {}
         skipped: list[str] = []
         for name, future in futures.items():
             if not future.done():
-                future.cancel()
-                skipped.append(f"{name} (no answer within {settings.time_limit_seconds:g} s)")
+                skipped.append(f"{name} (no answer in time)")
                 continue
             try:
                 answers[name] = future.result()
@@ -1123,11 +1130,32 @@ def _add_suggest_videos(
             ),
         ] = None,
     ) -> SuggestionList:
-        # Before the time limit starts: Seen videos and the Up next seeds depend on it, and
-        # the one-time first import may take minutes.
-        notices = [refresh_if_stale()]
+        notices: list[str | None] = []
+        if not store.watch_history_backfilled():
+            # The one-time first import may take minutes: not covered by the time limit.
+            notices.append(refresh_if_stale())
+        start = clock()
+        end = start + timedelta(seconds=settings.time_limit_seconds)
+        sources_end = end - timedelta(seconds=settings.finish_seconds)
+        # The home feed doesn't depend on the Taste signals: read it while they refresh.
+        futures = {HOME_FEED: started(home)}
+        refreshing = started(refresh_if_stale)
+        wait_until(
+            min(start + timedelta(seconds=settings.refresh_seconds), sources_end), [refreshing]
+        )
+        if refreshing.done():
+            notices.append(refreshing.result())
+        else:
+            notices.append(
+                "Refreshing the Taste signals took too long, so stored data was used: "
+                "videos watched in the last hour may be suggested."
+            )
         seeds = [w for w in store.all_watched() if watched_most_of(w, settings)]
-        answers, skipped = read_sources(seeds[: settings.up_next_seeds])
+        for seed in seeds[: settings.up_next_seeds]:
+            name = up_next_source(seed.title)
+            futures[name if name not in futures else f"{name} ({seed.id})"] = started(up_next(seed))
+        wait_until(sources_end, futures.values())
+        answers, skipped = collected(futures)
         if not answers:
             raise ToolError(f"No source of Candidates answered: {'; '.join(skipped)}.")
         if skipped:
@@ -1145,7 +1173,18 @@ def _add_suggest_videos(
         left_out["Seen or liked"] = len(known)
         ids = [i for i in places if i not in known and i not in linked_shorts]
         left_out["Shorts"] = sum(i not in known for i in linked_shorts)
-        details = get_details(ids) if ids else {}
+        details: dict[str, VideoDetails] = {}
+        if ids:
+            fetching = started(lambda: get_details(ids))
+            wait_until(end, [fetching])
+            if fetching.done():
+                details = fetching.result()  # a Data API error with nothing cached raises
+            else:
+                details = store.cached_videos(ids)  # those cached before or by now
+                if late := sum(i not in details for i in ids):
+                    notices.append(
+                        f"The details of {late} Candidates didn't arrive in time; left them out."
+                    )
         videos = []
         for d in (details.get(i) for i in ids):
             if d is None:
@@ -1168,10 +1207,17 @@ def _add_suggest_videos(
             )
             notices.append(f"Not ranked by taste: {why} Listed in YouTube's order.")
         elif videos:
+            texts = [embedding_text(d.title, d.channel, d) for d in videos]
+            embedding = started(lambda: embedder.embed(texts))
+            wait_until(end, [embedding])
             try:
-                vectors = list(
-                    embedder.embed([embedding_text(d.title, d.channel, d) for d in videos])
-                )
+                if not embedding.done():
+                    notices.append(
+                        "Not ranked by taste: embedding the Candidates took too long. "
+                        "Listed in YouTube's order."
+                    )
+                else:
+                    vectors = list(embedding.result())
             except EmbedderUnavailable as e:
                 log.warning("Ranking by taste skipped: %s", e)
                 notices.append(f"Not ranked by taste: {e} Listed in YouTube's order.")
@@ -1190,5 +1236,6 @@ def _add_suggest_videos(
                 for r in ranked
             ],
             hint=f"Left out {', '.join(counts)}." if counts else None,
-            notice=" ".join(n for n in notices if n) or None,
+            # A failed first import is reported by both refreshes: once is enough.
+            notice=" ".join(n for n in dict.fromkeys(notices) if n) or None,
         )

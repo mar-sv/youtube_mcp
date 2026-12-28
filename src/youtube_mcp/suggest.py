@@ -60,9 +60,16 @@ class SuggestSettings:
     up_next_seeds: int = 3
     """Up next is read for this many of the latest videos watched most of."""
     time_limit_seconds: float = 30
-    """Sources still unanswered this long after the Taste signals are refreshed are skipped."""
+    """The whole call answers within about this long; only the one-time first import of the
+    Watch history is not covered. Whatever is late then is skipped (a refresh, a source,
+    Candidates' details, ranking by taste) and named in the notice."""
+    refresh_seconds: float = 10
+    """The refresh of the Taste signals gets this long; then stored data serves."""
+    finish_seconds: float = 5
+    """Kept from the time limit for Candidates' details and embedding: sources unanswered
+    by `time_limit_seconds - finish_seconds` are skipped."""
     poll_seconds: float = 0.1
-    """How often the clock is checked against the time limit while sources are read."""
+    """How often the clock is checked against the time limit while waiting."""
 
 
 @dataclass(frozen=True)
