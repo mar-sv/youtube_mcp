@@ -179,19 +179,9 @@ class Store:
             self._db.execute("DELETE FROM marks WHERE name = ?", (_BACKFILLED,))
         columns = {row[1] for row in self._db.execute("PRAGMA table_info(embeddings)")}
         if "text" not in columns:  # a Store from before #24
-            # Details cached before topics were fetched: drop them, to fetch them again.
-            self._db.execute(
-                "DELETE FROM video_details WHERE json_type(details, '$.topics') IS NULL"
-            )
+            # Earlier vectors' text is unknown (a video may have been retitled since): left
+            # NULL, every one is embedded again once.
             self._db.execute("ALTER TABLE embeddings ADD COLUMN text TEXT")
-            # Earlier vectors were all embedded from title and channel (`embedding_text`
-            # without details): record that, so only videos whose text changes are redone.
-            for table in ("watch_history", "liked_videos"):
-                self._db.execute(
-                    "UPDATE embeddings SET text = (SELECT CASE WHEN channel != '' "
-                    f"THEN title || ' — ' || channel ELSE title END FROM {table} t "
-                    "WHERE t.id = embeddings.video_id) WHERE text IS NULL"
-                )
 
     def cached_videos(self, ids: Iterable[str]) -> dict[str, VideoDetails]:
         """Cached details for those of `ids` that are in the cache."""
@@ -331,6 +321,20 @@ class Store:
         with self._lock:
             rows = self._db.execute(
                 f"SELECT id FROM watch_history WHERE id IN ({marks})", ids
+            ).fetchall()
+        return {i for (i,) in rows}
+
+    def taste_signal_ids(self, ids: Iterable[str]) -> set[str]:
+        """Those of `ids` that are stored Taste signals (in the Watch history or Liked)."""
+        ids = list(ids)
+        if not ids:
+            return set()
+        marks = ",".join("?" * len(ids))
+        with self._lock:
+            rows = self._db.execute(
+                f"SELECT id FROM watch_history WHERE id IN ({marks}) "
+                f"UNION SELECT id FROM liked_videos WHERE id IN ({marks})",
+                ids + ids,
             ).fetchall()
         return {i for (i,) in rows}
 
@@ -512,15 +516,23 @@ class Store:
                 self._revision += 1
 
     def videos_without_details(self) -> list[str]:
-        """Ids of stored Taste signals with no cached details that the Data API has not
-        already reported unavailable: Watch history newest first, then Liked videos."""
+        """Ids of stored Taste signals with no cached details, or details cached before
+        topics were fetched (before #24; kept until replaced), that the Data API has not
+        already reported unavailable: Watch history newest first, then Liked videos.
+
+        Liked Shorts not in the Watch history are left out: neither Themes nor
+        `search_history` use them, so their details would spend quota for nothing. Same
+        rule as `shorts.is_short`, in SQL."""
         with self._lock:
             rows = self._db.execute(
                 "SELECT id FROM (SELECT id, 0 AS src, -seq AS pos FROM watch_history "
                 "UNION ALL SELECT id, 1, position FROM liked_videos "
-                "WHERE id NOT IN (SELECT id FROM watch_history)) "
-                "WHERE id NOT IN (SELECT id FROM video_details) "
-                "AND id NOT IN (SELECT id FROM unavailable_videos) ORDER BY src, pos"
+                "WHERE id NOT IN (SELECT id FROM watch_history) AND instr(url, ?) = 0 "
+                "AND NOT coalesce(duration_seconds > 0 AND duration_seconds <= ?, 0)) "
+                "WHERE id NOT IN (SELECT id FROM video_details "
+                "WHERE json_type(details, '$.topics') IS NOT NULL) "
+                "AND id NOT IN (SELECT id FROM unavailable_videos) ORDER BY src, pos",
+                (SHORTS_PATH, SHORT_MAX_SECONDS),
             ).fetchall()
         return [id_ for (id_,) in rows]
 
