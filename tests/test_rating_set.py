@@ -1,6 +1,7 @@
 """The rating set collection script, run through its entry point on made-up data in a
 temporary folder, with a fake session, Data API and Embedder (spec #26, ticket #34)."""
 
+import logging
 import shutil
 import sqlite3
 from pathlib import Path
@@ -21,11 +22,13 @@ from tests.fakes import (
     up_next,
     video,
 )
+from youtube_mcp.data_api import QuotaExceeded
 from youtube_mcp.server import create_server, taste_from_store
 from youtube_mcp.store import Store, embedding_text
 from youtube_mcp.suggest import (
     CHANNEL,
     HOME_FEED,
+    SUBJECT,
     VIDEO,
     YOUTUBE_SEARCH,
     SuggestSettings,
@@ -310,3 +313,114 @@ def test_the_rating_order_is_shuffled_and_the_same_for_the_same_seed(world: Worl
     assert sorted(order) == sorted(stored)
     assert order != stored
     assert rating_order(found, seed=7) == order
+
+
+def test_feedback_embedded_while_collecting_is_saved_in_the_frozen_copy_only(world: World):
+    # Saved while the Embedder was unavailable: no vector yet.
+    store = Store(world.live)
+    when = FakeClock()()
+    store.add_feedback(SUBJECT, "bread", False, "bread", "bread", None, None, when)
+    store.close()
+
+    world.collect()
+
+    (frozen,) = frozen_store(world.out).feedback()
+    assert frozen.model == world.embedder.model
+    assert frozen.vector is not None
+    assert np.array_equal(frozen.vector, FakeEmbedder().embed(["bread"])[0])
+    (live,) = Store(world.live).feedback()
+    assert live.vector is None and live.model is None  # the live Store is never written
+
+
+SECRET_TITLE = "Ultra trail race"  # Watch history titles, named by Up next sources
+
+
+def test_output_names_requests_by_id_only_unless_show_text_is_given(
+    world: World, capsys: pytest.CaptureFixture[str]
+):
+    world.collect()
+
+    out, err = capsys.readouterr()
+    assert "r1" in err and "r2" in err
+    assert REQUEST not in out + err and SECRET_TITLE not in out + err
+
+    world.collect("--overwrite", "--show-text")
+
+    err = capsys.readouterr().err
+    assert REQUEST in err
+
+
+def test_failure_exits_carry_no_request_or_notice_unless_show_text_is_given(world: World):
+    world.data_api.results = {}  # the search finds nothing
+    world.session.up_next_error = RuntimeError("Up next broke")  # its notice names a title
+
+    with pytest.raises(SystemExit) as failed:
+        world.collect()
+    message = str(failed.value)
+    assert "YouTube search" in message and "r1" in message and "--show-text" in message
+    assert REQUEST not in message and SECRET_TITLE not in message
+
+    with pytest.raises(SystemExit) as failed:
+        world.collect("--show-text")
+    message = str(failed.value)
+    assert REQUEST in message and SECRET_TITLE in message
+
+
+def test_embedding_failure_exits_carry_no_request_unless_show_text_is_given(world: World):
+    world.embedder.error = RuntimeError("embedding broke")
+    world.session.up_next_error = RuntimeError("Up next broke")
+
+    with pytest.raises(SystemExit) as failed:
+        world.collect()
+    message = str(failed.value)
+    assert "Embedding failed" in message and "r1" in message
+    assert REQUEST not in message and SECRET_TITLE not in message
+
+    with pytest.raises(SystemExit) as failed:
+        world.collect("--show-text")
+    assert REQUEST in str(failed.value) and SECRET_TITLE in str(failed.value)
+
+
+def last_resort_logging(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Logging as a script run from the shell has it: no root handler, so Python's
+    last-resort handler prints warnings to stderr. Called in the test body: pytest adds
+    its capture handlers after fixtures are set up."""
+    monkeypatch.setattr(logging.root, "handlers", [])
+
+
+def test_no_source_answering_exits_naming_the_request_by_id_only(
+    world: World, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+):
+    last_resort_logging(monkeypatch)
+    world.session.expired = True  # home feed and every Up next fail ...
+    world.data_api.error = QuotaExceeded()  # ... and so does the search
+
+    with pytest.raises(SystemExit) as failed:
+        world.collect()
+    message = str(failed.value)
+    out, err = capfd.readouterr()
+    assert "No source" in message and "r1" in message and "--show-text" in message
+    for shown in (message, out, err):
+        assert REQUEST not in shown and SECRET_TITLE not in shown
+
+    with pytest.raises(SystemExit) as failed:
+        world.collect("--show-text")
+    assert SECRET_TITLE in str(failed.value)
+
+
+def test_log_records_that_name_watched_videos_reach_stderr_only_with_show_text(
+    world: World, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+):
+    last_resort_logging(monkeypatch)
+    world.session.up_next_error = RuntimeError("Up next broke")  # logged with the source
+
+    world.collect()
+
+    err = capfd.readouterr().err
+    assert SECRET_TITLE not in err and REQUEST not in err
+    assert "--show-text" in err  # told that something was hidden
+
+    world.collect("--overwrite", "--show-text")
+
+    err = capfd.readouterr().err
+    assert SECRET_TITLE in err and "Up next broke" in err

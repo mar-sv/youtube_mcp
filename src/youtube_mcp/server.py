@@ -1077,7 +1077,7 @@ Suggestions, best first, each with a reason.
 
 Candidates come from the user's home feed, from Up next of the {seeds} latest videos they
 watched most of and, with a request, from one YouTube search for it (100 quota units).
-Seen videos, Shorts, and videos and channels the user gave negative Feedback
+Seen and Liked videos, Shorts, and videos and channels the user gave negative Feedback
 (give_feedback) are left out; with max_minutes, so are longer videos and those of unknown
 length. Other Feedback moves similar videos up or down. With a request, Candidates that
 fit it come first, ordered by taste; the rest only fill the list. Pass the user's request

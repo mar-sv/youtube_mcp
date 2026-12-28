@@ -69,6 +69,7 @@ async def test_the_tool_is_off_unless_turned_on(make_server: MakeServer):
     tool = tools["suggest_videos"]
     assert tool.description and "about 5" in tool.description
     assert "offered 3 times" in tool.description and "30 days" in tool.description
+    assert "Seen and Liked videos" in tool.description
     assert tool.annotations is not None and tool.annotations.read_only_hint is True
     props = tool.input_schema["properties"]
     assert set(props) == {"request", "max_minutes"}
