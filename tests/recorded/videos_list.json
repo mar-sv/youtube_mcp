@@ -27,6 +27,13 @@
         "caption": "true",
         "licensedContent": true,
         "projection": "rectangular"
+      },
+      "topicDetails": {
+        "topicCategories": [
+          "https://en.wikipedia.org/wiki/Music",
+          "https://en.wikipedia.org/wiki/Pop_music",
+          "https://en.wikipedia.org/wiki/Rock_%26_roll"
+        ]
       }
     },
     {

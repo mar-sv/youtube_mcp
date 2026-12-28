@@ -87,7 +87,14 @@ async def test_shorts_music_plays_and_barely_watched_entries_never_count(
 
 async def test_recent_viewing_outweighs_old_viewing(make_server: MakeServer, session: FakeSession):
     session.watch(*(entry(f"bake{n:07d}", f"Sourdough bread {n}", "Baker") for n in range(7)))
-    session.watch(*(entry(f"mid{n:08d}", f"Filler {n}", f"Filler {n}") for n in range(600)))
+    # Barely watched: they age the bakes but never cluster. (The fake's fillers are exactly
+    # equidistant, a tie HDBSCAN with min_samples=2 resolves by lumping them into a group.)
+    session.watch(
+        *(
+            entry(f"mid{n:08d}", f"Filler {n}", f"Filler {n}", watched_percent=10)
+            for n in range(600)
+        )
+    )
     session.watch(*(running(n) for n in range(5)))
     async with Client(make_server()) as c:
         found = await profile(c)

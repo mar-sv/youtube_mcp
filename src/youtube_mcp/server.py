@@ -13,7 +13,14 @@ from fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
 
-from youtube_mcp.data_api import SEARCH_MAX_RESULTS, DataApi, DataApiError, VideoDetails
+from youtube_mcp.data_api import (
+    BATCH_SIZE,
+    SEARCH_MAX_RESULTS,
+    ApiKeyMissing,
+    DataApi,
+    DataApiError,
+    VideoDetails,
+)
 from youtube_mcp.embedder import Embedder, EmbedderUnavailable, Runner
 from youtube_mcp.semantic import VectorIndex
 from youtube_mcp.session import HistoryEntry, SessionExpired, SessionUnavailable, YouTubeSession
@@ -196,22 +203,41 @@ def create_server(
     search_cache: tuple[int, dict[str, Watched], VectorIndex | None] | None = None
 
     def update_themes() -> None:
-        """Background job: embed the Taste signals that have no vector yet, then rebuild
-        the Themes if the stored Taste signals changed since they were last built.
+        """Background job: fetch the details of Taste signals that have none, embed those
+        with no up-to-date vector, then rebuild the Themes if the stored Taste signals
+        changed since they were last built.
         Clustering takes seconds on a real history, so tool calls never do it."""
         with embed_lock:
+            fetch_missing_details()
             if embed_missing():
                 build_themes()
 
+    def fetch_missing_details() -> None:
+        """Fetch and cache the details (topics, tags) of Taste signals that have none, so
+        that they are embedded with them. Without a key, or once the quota runs out, the
+        rest stay embedded from title and channel until a later run fetches them."""
+        try:
+            for batch in batched(store.videos_without_details(), BATCH_SIZE, strict=False):
+                fetched = data_api.get_videos(list(batch))
+                store.cache_videos(fetched, fetched_at=clock())
+                found = {v.id for v in fetched}
+                store.mark_unavailable(i for i in batch if i not in found)
+        except ApiKeyMissing:
+            log.info("No YOUTUBE_API_KEY: Taste signals are embedded without their details")
+        except DataApiError as e:
+            log.warning("Fetching Taste signals' details stopped: %s", e)
+        except Exception:
+            log.exception("Fetching Taste signals' details failed")
+
     def embed_missing() -> bool:
-        """Embed the Taste signals that have no vector for the Embedder's model yet;
-        return whether every one now has one."""
+        """Embed the Taste signals whose vector for the Embedder's model is missing or
+        was embedded from other text; return whether every one is now up to date."""
         nonlocal unavailable
         try:
             missing = store.missing_embeddings(embedder.model)
             for batch in batched(missing, EMBED_BATCH, strict=False):
-                ids = [i for i, _ in batch]
-                store.store_embeddings(embedder.model, ids, embedder.embed([t for _, t in batch]))
+                ids, texts = [i for i, _ in batch], [t for _, t in batch]
+                store.store_embeddings(embedder.model, ids, texts, embedder.embed(texts))
         except EmbedderUnavailable as e:
             unavailable = str(e)
             log.warning("Embedding Taste signals skipped: %s", e)
