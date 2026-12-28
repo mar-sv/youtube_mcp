@@ -273,14 +273,20 @@ async def test_undo_says_when_there_is_nothing_to_undo(make_server: MakeServer):
 
 
 async def test_a_video_given_feedback_no_longer_rests_and_undo_restores_its_offers(
-    make_server: MakeServer, session: FakeSession
+    make_server: MakeServer, session: FakeSession, clock: FakeClock
 ):
     api = feed(session, cand("home0000001", "Desk"), cand("home0000002", "Walk"))
+
+    async def next_day() -> list[str]:
+        found = ids(await suggest(c))
+        clock.advance(days=1)
+        return found
+
     async with Client(make_server(api, suggest=ON)) as c:
         for _ in range(2):
-            await suggest(c)
+            await next_day()
         await give(c, "video", "home0000001", "positive")
-        answered = [ids(await suggest(c)) for _ in range(3)]
+        answered = [await next_day() for _ in range(3)]
         await undo(c)
         restored = await suggest(c)
 

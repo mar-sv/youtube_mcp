@@ -40,10 +40,10 @@ import textwrap
 from collections.abc import Sequence
 from contextlib import closing
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime, timedelta, timezone, tzinfo
+from datetime import UTC, date, datetime, timedelta, tzinfo
 from pathlib import Path
 
-from youtube_mcp.session import request_zone
+from youtube_mcp.session import day_zone
 from youtube_mcp.store import default_path, feedback_key
 
 WATCHED_PERCENT = 50
@@ -115,9 +115,8 @@ def main(argv: Sequence[str] | None = None) -> None:
 
 
 def watch_zone(now: datetime) -> tzinfo:
-    """The zone the server files Watch days in at `now`."""
-    _, minutes, _ = request_zone(now.astimezone())
-    return timezone(timedelta(minutes=minutes))
+    """The zone the server files Watch days in, and counts offers by, at `now`."""
+    return day_zone(now)
 
 
 def read_store(path: Path, now: datetime) -> Read:

@@ -279,6 +279,14 @@ class Store:
     def undated_videos(self, ids: Iterable[str]) -> set[str]:
         """Those of `ids` whose details were cached before publish dates were fetched
         (before #29; kept until replaced). A null publish date, as fetched, is not one."""
+        return self._cached_without(ids, "published_at")
+
+    def uncounted_videos(self, ids: Iterable[str]) -> set[str]:
+        """Those of `ids` whose details were cached before view counts were fetched (before
+        #41; kept until replaced). A null view count, as fetched (hidden), is not one."""
+        return self._cached_without(ids, "view_count")
+
+    def _cached_without(self, ids: Iterable[str], key: str) -> set[str]:
         ids = list(ids)
         if not ids:
             return set()
@@ -286,8 +294,8 @@ class Store:
         with self._lock:
             rows = self._db.execute(
                 f"SELECT id FROM video_details WHERE id IN ({marks}) "
-                "AND json_type(details, '$.published_at') IS NULL",
-                ids,
+                "AND json_type(details, ?) IS NULL",
+                [*ids, f"$.{key}"],
             ).fetchall()
         return {i for (i,) in rows}
 

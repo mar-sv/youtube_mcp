@@ -19,6 +19,7 @@ async def test_get_video_by_bare_id_returns_details(client: Client):
         "duration_seconds": 213,
         "topics": ["Music", "Pop music"],
         "published_at": None,
+        "view_count": None,
         "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
     }
 

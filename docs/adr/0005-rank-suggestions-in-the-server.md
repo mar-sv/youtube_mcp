@@ -14,3 +14,13 @@ Until now the server supplied Taste signals and unranked videos, and the client 
 - One rating session of about 120 videos is weak evidence: enough to stop a bad ranking, not to prove a good one.
 - Ratings, requests and the rated videos hold personal data, so they stay in `~/.youtube_mcp/`, outside the repo.
 - Feedback changes suggestions only. The taste profile and the Watch history remain a record of what was watched.
+
+## Addendum (#41): Claude translates the Request into inputs the ranking can act on
+
+Requests such as "something unlike what I usually watch" or "recent popular videos about X" failed: ranking always preferred closeness to earlier viewing, ignored age and popularity, and searched YouTube for the whole sentence. Claude now passes, beside the Request in the user's words (still what is logged), up to 3 Searches, a Familiarity (usual, adjacent, new), a maximum age and a popular flag; the tool description says how to translate. Searches replace the sentence for searching and for fit, and each is represented among the first 5 Suggestions. Fit still comes first in every mode; with adjacent and new, the place in the search results also counts, so the oddest Candidate doesn't win. These inputs travel as one object, the `suggest.Request`, so scripts can store and replay a call. Every new number is in `SuggestSettings`.
+
+- **Considered: parse the sentence in the server**: no reliable parser for free text, while Claude already understands it.
+- **Considered: one search for the whole sentence (as before)**: matches the words "unlike what I usually watch", not a subject.
+- **Considered: relax the maximum age to fill 10**: the user asked for recent videos; fewer is the honest answer.
+
+Resting also changed: several offers of a video on one local day count as one, so asking again the same evening doesn't rest a video the user hasn't had time to watch.

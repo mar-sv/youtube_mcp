@@ -19,12 +19,12 @@ There is no other auth: make the path a long random secret, e.g. `/mcp-$(openssl
 | `search_youtube(query, include_seen=false, include_shorts=false, limit=10)` | YouTube search (Data API, 100 quota units per call). Seen videos and Shorts left out unless asked for. |
 | `get_up_next(video, include_seen=false, include_shorts=false, limit=10)` | YouTube's personalised Up next list for a video. Falls back to a search for its title and channel (100 units) when Up next can't be read. |
 | `get_home_feed(include_seen=false, include_shorts=false, limit=10)` | Your YouTube home feed, top first. Seen videos and Shorts left out unless asked for. |
-| `get_video(id_or_url)` | Title, channel, tags, topics (YouTube's topic categories), description, duration, publish date and URL for a video ID or watch / youtu.be / shorts URL. Cached locally. |
+| `get_video(id_or_url)` | Title, channel, tags, topics (YouTube's topic categories), description, duration, publish date, view count and URL for a video ID or watch / youtu.be / shorts URL. Cached locally; details cached before view counts were fetched show none until a `suggest_videos` call with `popular` fetches them again. |
 | `search_history(query, limit=10)` | Search your Watch history (titles and channels) by keyword, then by meaning, Shorts included. Works offline from the Store. |
 | `get_recent_watch_history(limit=10, offset=0, include_shorts=false)` | What you watched most recently, newest first, with each video's Watch day. One entry per video (its latest watch); Shorts hidden unless asked for; page back with `offset`. Works offline from the Store. |
 | `get_liked(limit=10)` | Your Liked videos, most recently liked first, Shorts left out. Works offline from the Store. |
 | `refresh()` | Fetch new Watch history entries and replace the stored Liked videos with the current ones now (videos no longer liked are dropped). Tools that read your Taste signals already do this when they are over an hour old. |
-| `suggest_videos(request?, max_minutes?)` | **Off by default**; set `YOUTUBE_MCP_SUGGESTIONS=1` in the server's `env` to turn it on. 10 Suggestions ranked by your taste and, with a Request (e.g. "nice running videos"), by fit to it, each with a reason (see below). |
+| `suggest_videos(request?, max_minutes?, searches?, familiarity?, max_age_days?, popular?)` | **Off by default**; set `YOUTUBE_MCP_SUGGESTIONS=1` in the server's `env` to turn it on. 10 Suggestions ranked by your taste and, with a Request (e.g. "nice running videos") or searches Claude makes from it, by fit to it, each with a reason (see below). |
 | `give_feedback(kind, target, sentiment)` | **With `suggest_videos` only.** Saves Feedback you give in chat on a video, channel or subject, positive or negative (see below). Claude is told to call it only when you say it. |
 | `undo_feedback(kind?, target?)` | **With `suggest_videos` only.** Undoes Feedback on a target, or the latest one; suggestions behave as before it. |
 
@@ -74,8 +74,8 @@ current UTC offset, so Watch days are your local days.
 
 Stays off until it beats YouTube's own order in a blind rating test
 (`docs/adr/0005-rank-suggestions-in-the-server.md`). It gathers Candidates from your home feed
-and from Up next of the 3 latest videos you watched most of (Watch progress 50% or more) and,
-with a Request, from one YouTube search for it (100 Data API quota units), read in parallel.
+and from Up next of the 3 latest videos you watched most of (Watch progress 50% or more) and
+from YouTube searches (100 Data API quota units each, below), read in parallel.
 The call answers within about 30 seconds (only the one-time first import of the Watch history
 takes longer): a Taste signal refresh still running after 10 seconds is left to finish while
 stored data serves; a source that fails or hasn't answered by 25 seconds is
@@ -88,22 +88,51 @@ Each Candidate is embedded like a Taste signal and scored by its similarity to t
 videos you watched most of or liked, recent ones counting more (Barely watched ones don't
 count), plus small boosts for your top channels and for being listed by several sources.
 
-With a Request, Candidates that fit it come first, ordered by taste; the rest only fill the
-list. A Candidate fits when its similarity to the Request plus a bonus for its place in the
-search results (0.4 for the top result, falling to 0 at place 20) reaches 0.4: short Requests
-match weakly by similarity alone. Without vectors, the searched Candidates fit. If the search
-fails (quota used up, no key), the other sources still answer, with a notice.
+Claude translates what you ask into the tool's inputs (the tool description tells it how):
+
+- `request`: your own words. It is what the Suggestion log keeps.
+- `searches`: up to 3 short YouTube queries made from your words; each is one YouTube search
+  (100 quota units), and more than 3 is an error before any quota is spent. They replace the
+  Request for searching and for judging fit. Without them, the Request itself is searched.
+- `familiarity`: `usual` (default) ranks what is closest to what you watched first.
+  `adjacent` ranks related videos (similarity 0.4 to 0.8 to the nearest video you watched most
+  of or liked) above both near-duplicates (0.8 or more) and unrelated ones. `new` ranks
+  unrelated ones first, then related ones, then near-duplicates, with no advantage for closeness
+  or your top channels; it needs searches on subjects outside your Themes, since the home feed
+  and Up next echo your taste. With `adjacent` and `new`, a Candidate's place in the search
+  results also counts (up to 0.1), so the oddest one doesn't win. Reasons follow the mode:
+  `new` never calls a Candidate close to a video you watched. Without vectors or taste these
+  modes can't be applied, and a notice says so.
+- `max_age_days`: passed to YouTube's search (`publishedAfter`) and applied to every other
+  source once details are known. Videos of unknown publish date are left out, and the list is
+  never filled with older ones: it can hold fewer than 10.
+- `popular`: adds up to 0.1 by view count, log-scaled (10 million views or more get it all),
+  so the biggest video doesn't always win. Without the embedding model (YouTube's order),
+  Candidates are instead sorted by view count, fit first. View counts come with the video details; details
+  cached before view counts were fetched are fetched again only when a call with `popular`
+  needs them (as for publish dates: never all at once, and a failed refetch serves the cache).
+
+Candidates that fit come first, ordered by taste (or by the familiarity); the rest only fill
+the list. A Candidate fits when, for one of the searches (or the Request), its similarity to
+it plus a bonus for its place in that search's results (0.4 for the top result, falling to 0
+at place 20) reaches 0.4: short queries match weakly by similarity alone. Without vectors, the
+searched Candidates fit. With several searches, each one that has fitting Candidates has one
+among the first 5: before anything else, each search not yet represented keeps its first
+fitting Candidate whose channel has room among those kept, or, if none has, its first one
+past the channel limit. If a search fails (quota used up, no key), it is named in the notice and
+the other sources and searches still answer.
 
 The list is varied: at most 2 per channel, at most 3 per Theme (no Theme limit with a
-Request), and 2 slots for channels you have never watched; a limit is lifted only when 10
+Request or searches), and 2 slots for channels you have never watched; a limit is lifted only when 10
 can't be filled otherwise. If the embedding model
 is unavailable, Candidates come in YouTube's order, with a notice. The tool description tells
 Claude to show about 5 and apply nuances (e.g. "no race recaps") itself. Every tunable number
 is in `SuggestSettings` (`src/youtube_mcp/suggest.py`); the ranking itself (`suggest.rank`)
 does no I/O, so scripts can rerun it on stored Candidates.
 
-A video offered 3 times without being watched or given Feedback **rests**: it is left out for
-30 days from its last offer, then its count starts again. Resting is not a dislike: its channel
+A video offered on 3 different days without being watched or given Feedback **rests**: it is
+left out for 30 days from its last offer, then its count starts again. Several offers on one
+local day (the zone Watch days are filed in) count as one. Resting is not a dislike: its channel
 and similar videos are unaffected. Every Suggestion returned is logged in the Store (the
 **Suggestion log**) with its Request, its place in the list and when it was offered; it stays
 local, in `~/.youtube_mcp/`, and is what the after-launch report (below) reads.

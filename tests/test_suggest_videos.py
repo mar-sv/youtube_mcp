@@ -6,7 +6,7 @@ import logging
 import sqlite3
 import threading
 from collections.abc import Callable, Iterable, Iterator, Sequence
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -72,7 +72,7 @@ async def test_the_tool_is_off_unless_turned_on(make_server: MakeServer):
     assert "Seen and Liked videos" in tool.description
     assert tool.annotations is not None and tool.annotations.read_only_hint is True
     props = tool.input_schema["properties"]
-    assert set(props) == {"request", "max_minutes"}
+    assert {"request", "max_minutes"} <= set(props)  # the other inputs: test_suggest_inputs
     assert props["max_minutes"]["anyOf"][0]["minimum"] == 1
     assert tool.input_schema.get("required", []) == []
 
@@ -576,18 +576,29 @@ async def test_the_theme_limit_is_lifted_when_the_list_cant_be_filled_otherwise(
     assert filled == ["runs0000003", "runs0000004"]
 
 
-async def test_a_video_offered_three_times_rests_for_30_days_then_counts_afresh(
+async def on_days(c: Client, clock: FakeClock, days: int, **args: object) -> list[list[str]]:
+    """suggest_videos once a day for `days` days, the clock a day on after each."""
+    found = []
+    for _ in range(days):
+        found.append(ids(await suggest(c, **args)))
+        clock.advance(days=1)
+    return found
+
+
+async def test_a_video_offered_on_three_days_rests_for_30_days_then_counts_afresh(
     make_server: MakeServer, session: FakeSession, clock: FakeClock
 ):
     api = feed(session, cand("home0000001", "Home"), cand("home0000002", "Other"))
     async with Client(make_server(api, suggest=ON)) as c:
-        offered = [ids(await suggest(c)) for _ in range(3)]
+        offered = await on_days(c, clock, 3)
+        clock.advance(days=-1)  # the day of the third offer
         session.home = session.home[:1]
         resting = await suggest(c)
         clock.advance(days=30, seconds=-1)
         still = await suggest(c)
         clock.advance(seconds=1)
-        back = [ids(await suggest(c)) for _ in range(3)]
+        back = await on_days(c, clock, 3)
+        clock.advance(days=-1)
         again = await suggest(c)
 
     assert offered == [["home0000001", "home0000002"]] * 3
@@ -598,11 +609,11 @@ async def test_a_video_offered_three_times_rests_for_30_days_then_counts_afresh(
 
 
 async def test_every_returned_suggestion_counts_as_offered_not_only_those_shown(
-    make_server: MakeServer, session: FakeSession
+    make_server: MakeServer, session: FakeSession, clock: FakeClock
 ):
     cands = [cand(f"home{n:07d}", f"Clip subject{n}", f"Channel {n}") for n in range(12)]
     async with Client(make_server(feed(session, *cands), suggest=ON)) as c:
-        offered = [ids(await suggest(c)) for _ in range(3)]
+        offered = await on_days(c, clock, 3)
         after = await suggest(c)
 
     assert all(len(o) == 10 for o in offered)
@@ -610,11 +621,12 @@ async def test_every_returned_suggestion_counts_as_offered_not_only_those_shown(
     assert "10 resting after 3 offers" in after["hint"]
 
 
-async def test_the_offers_survive_a_restart(make_server: MakeServer, session: FakeSession):
+async def test_the_offers_survive_a_restart(
+    make_server: MakeServer, session: FakeSession, clock: FakeClock
+):
     api = feed(session, cand("home0000001", "Home"), cand("home0000002", "Other"))
     async with Client(make_server(api, suggest=ON)) as c:
-        await suggest(c)
-        await suggest(c)
+        await on_days(c, clock, 2)
     async with Client(make_server(api, suggest=ON)) as c:
         third = await suggest(c)
     async with Client(make_server(api, suggest=ON)) as c:
@@ -625,14 +637,13 @@ async def test_the_offers_survive_a_restart(make_server: MakeServer, session: Fa
 
 
 async def test_a_resting_video_leaves_its_channel_and_similar_videos_alone(
-    make_server: MakeServer, session: FakeSession
+    make_server: MakeServer, session: FakeSession, clock: FakeClock
 ):
     session.watch(*(watched(n, f"Trail running day {n}") for n in range(3)))
     rest = cand("runs0000001", "Ultra marathon in the mountains", "Hill Runner")
     api = feed(session, cand("other000001", "Assembling a desk"), rest)
     async with Client(make_server(api, suggest=ON)) as c:
-        for _ in range(3):
-            await suggest(c)
+        await on_days(c, clock, 3)
         api = feed(
             session,
             cand("other000002", "City walk at night"),
@@ -647,7 +658,7 @@ async def test_a_resting_video_leaves_its_channel_and_similar_videos_alone(
 
 
 async def test_a_store_from_before_the_log_opens_and_keeps_its_data(
-    make_server: MakeServer, session: FakeSession, tmp_path: Path
+    make_server: MakeServer, session: FakeSession, tmp_path: Path, clock: FakeClock
 ):
     db = sqlite3.connect(tmp_path / "youtube_mcp.db")
     with db:
@@ -660,7 +671,10 @@ async def test_a_store_from_before_the_log_opens_and_keeps_its_data(
     db.close()
     api = feed(session, (watched(1, "Seen it"), video("seen0000001")), cand("home0000001", "New"))
     async with Client(make_server(api, suggest=ON)) as c:
-        found = [await suggest(c) for _ in range(4)]
+        found = []
+        for _ in range(4):
+            found.append(await suggest(c))
+            clock.advance(days=1)
 
     assert [ids(f) for f in found] == [["home0000001"]] * 3 + [[]]
     assert "1 Seen or liked" in found[0]["hint"]
@@ -791,8 +805,10 @@ class FailingSearch(FakeDataApi):
         super().__init__(videos)
         self.search_error = error
 
-    def search(self, query: str, max_results: int) -> list[str]:
-        super().search(query, max_results)
+    def search(
+        self, query: str, max_results: int, published_after: datetime | None = None
+    ) -> list[str]:
+        super().search(query, max_results, published_after)
         raise self.search_error
 
 
@@ -848,9 +864,11 @@ class SlowSearch(FakeDataApi):
         super().__init__(videos)
         self.hang = hang
 
-    def search(self, query: str, max_results: int) -> list[str]:
+    def search(
+        self, query: str, max_results: int, published_after: datetime | None = None
+    ) -> list[str]:
         self.hang()
-        return super().search(query, max_results)
+        return super().search(query, max_results, published_after)
 
 
 async def test_a_slow_search_cannot_hold_the_call_past_the_time_limit(
@@ -1018,7 +1036,7 @@ async def test_suggestions_are_logged_with_their_request(
 
 
 async def test_offers_count_across_requests_and_a_resting_video_leaves_search_results(
-    make_server: MakeServer, session: FakeSession
+    make_server: MakeServer, session: FakeSession, clock: FakeClock
 ):
     api = feed(session, cand("both0000001", "Cabin build"), cand("home0000001", "Home"))
     api.results = {
@@ -1027,8 +1045,8 @@ async def test_offers_count_across_requests_and_a_resting_video_leaves_search_re
     }
     api.videos["srch0000001"] = video("srch0000001", "Building a cabin")
     async with Client(make_server(api, suggest=ON)) as c:
-        await suggest(c, request="cosy cabin builds")
-        await suggest(c, request="log cabins")
+        await on_days(c, clock, 1, request="cosy cabin builds")
+        await on_days(c, clock, 1, request="log cabins")
         await suggest(c)
         session.home = [entry("home0000002", "Fresh")]  # now only the search lists it
         api.videos["home0000002"] = video("home0000002")
@@ -1036,3 +1054,23 @@ async def test_offers_count_across_requests_and_a_resting_video_leaves_search_re
 
     assert ids(found) == ["home0000002"]
     assert "1 resting after 3 offers" in found["hint"]
+
+
+async def test_several_offers_on_one_local_day_count_as_one(
+    make_server: MakeServer, session: FakeSession, clock: FakeClock
+):
+    api = feed(session, cand("home0000001", "Home"))
+    async with Client(make_server(api, suggest=ON)) as c:
+        same_day = [ids(await suggest(c)) for _ in range(3)]
+        clock.advance(minutes=5)
+        fourth = await suggest(c)
+        clock.advance(days=1)
+        second_day = await suggest(c)
+        clock.advance(days=1)
+        third_day = await suggest(c)
+        clock.advance(minutes=5)
+        after = await suggest(c)
+
+    assert same_day == [["home0000001"]] * 3
+    assert ids(fourth) == ids(second_day) == ids(third_day) == ["home0000001"]
+    assert ids(after) == [] and "1 resting" in after["hint"]

@@ -25,6 +25,7 @@ async def test_get_video_is_listed_read_only_with_described_parameter(client: Cl
         "duration_seconds",
         "topics",
         "published_at",
+        "view_count",
         "url",
     }
 
