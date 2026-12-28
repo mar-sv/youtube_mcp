@@ -49,7 +49,7 @@ async def test_a_video_given_negative_feedback_is_never_suggested_again(
     assert saved["feedback"]["target"] == "home0000001"
     assert saved["feedback"]["label"] == "Desk build"
     assert ids(found) == ["home0000002"]
-    assert "1 you asked never to see" in found["hint"]
+    assert "Left out 1 hidden by your Feedback" in found["hint"]
 
 
 async def test_videos_very_similar_to_one_given_negative_feedback_rank_a_bit_lower(
@@ -107,7 +107,7 @@ async def test_a_channel_given_negative_feedback_is_never_suggested_again(
     assert saved["feedback"]["target"] == "Loud Channel"  # the name the Store uses
     assert saved["notice"] is None
     assert ids(found) == ["calm0000001"]
-    assert "2 from channels you asked never to see" in found["hint"]
+    assert "Left out 2 from channels hidden by your Feedback" in found["hint"]
 
 
 async def test_a_channel_no_stored_video_has_is_matched_by_name_with_a_notice(

@@ -234,6 +234,10 @@ class Store:
             self._db.executescript(_SCHEMA)
             self._migrate()
 
+    def close(self) -> None:
+        with self._lock:
+            self._db.close()
+
     def _migrate(self) -> None:
         """Bring a Store created by an earlier version up to the current schema."""
         columns = {row[1] for row in self._db.execute("PRAGMA table_info(watch_history)")}
@@ -369,14 +373,19 @@ class Store:
             for seq, kind, target, positive, label, text, blob, model, given_at, undone_at in rows
         ]
 
-    def feedback_in_effect(self) -> list[StoredFeedback]:
-        """The Feedback in effect, oldest first: per kind and target (case ignored), the
-        latest not undone."""
+    def feedback_in_effect(self, at: datetime | None = None) -> list[StoredFeedback]:
+        """The Feedback in effect now, or at `at` (given by then and not undone by then),
+        oldest first: per kind and target, the latest. Video ids match exactly; channels
+        and subjects with case ignored."""
         latest: dict[tuple[str, str], StoredFeedback] = {}
         for f in self.feedback():
-            if f.undone_at is None:
-                latest.pop((key := (f.kind, f.target.casefold())), None)
-                latest[key] = f
+            if at is None:
+                if f.undone_at is not None:
+                    continue
+            elif f.given_at > at or (f.undone_at is not None and f.undone_at <= at):
+                continue
+            latest.pop((key := (f.kind, feedback_key(f.kind, f.target))), None)
+            latest[key] = f
         return list(latest.values())
 
     def undo_feedback(self, seq: int, at: datetime) -> None:
@@ -771,6 +780,12 @@ class Store:
             ).fetchall()
         keys = ("id", "title", "channel", "url", "duration_seconds")
         return [Liked.model_validate(dict(zip(keys, row, strict=True))) for row in rows]
+
+
+def feedback_key(kind: str, target: str) -> str:
+    """What Feedback targets are compared by: a video id exactly (ids are case-sensitive),
+    a channel or subject with case ignored."""
+    return target if kind == "video" else target.casefold()
 
 
 def _columns(prefix: str = "") -> str:

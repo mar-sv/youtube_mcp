@@ -16,7 +16,7 @@ from numpy.typing import NDArray
 from youtube_mcp.data_api import VideoDetails
 from youtube_mcp.session import is_music_play
 from youtube_mcp.shorts import is_short
-from youtube_mcp.store import Liked, Watched
+from youtube_mcp.store import Liked, StoredFeedback, Watched
 from youtube_mcp.themes import ATTACH_SIMILARITY
 
 HOME_FEED = "home feed"
@@ -124,12 +124,83 @@ class Feedback:
     subject), its sign, a label for reasons (video title, channel name, subject) and, for a
     video or subject, its vector (None when it couldn't be embedded: then it has no effect
     on ranking). Hiding videos and channels given negative Feedback is the caller's job,
-    before ranking; ranking only moves similar Candidates."""
+    before ranking (`GivenFeedback.hide`); ranking only moves similar Candidates."""
 
     kind: str
     positive: bool
     label: str
     vector: NDArray[np.float32] | None = None
+
+
+HIDDEN_VIDEOS = "hidden by your Feedback"
+HIDDEN_CHANNELS = "from channels hidden by your Feedback"
+"""Why `GivenFeedback.hide` left Candidates out, as counted."""
+
+
+class GivenFeedback:
+    """The Feedback in effect (`Store.feedback_in_effect`), as suggestions use it: hard
+    blocks of videos and channels given negative Feedback, to apply before ranking
+    (`hide`), and the rest for `rank` (`for_ranking`). Videos given any Feedback are
+    answered: their offers never count toward resting (`answered`)."""
+
+    def __init__(
+        self,
+        given: Sequence[StoredFeedback],
+        vectors: Mapping[int, tuple[NDArray[np.float32], str]] | None = None,
+    ):
+        """`vectors`: (vector, model) by Feedback seq, embedded since `given` was read;
+        they take the place of the stored ones."""
+        self.given = list(given)
+        self.answered = frozenset(f.target for f in given if f.kind == VIDEO)
+        self.hidden_videos = frozenset(
+            f.target for f in given if f.kind == VIDEO and not f.positive
+        )
+        self._hidden_channels = frozenset(
+            f.target.casefold() for f in given if f.kind == CHANNEL and not f.positive
+        )
+        self._vectors = {
+            f.seq: (f.vector, f.model)
+            for f in given
+            if f.kind != CHANNEL and f.text is not None and f.vector is not None
+        }
+        self._vectors.update(vectors or {})
+
+    def hides_channel(self, channel: str) -> bool:
+        return channel.casefold() in self._hidden_channels
+
+    def hide(self, candidates: Iterable[Candidate]) -> tuple[list[Candidate], Counter[str]]:
+        """The Candidates without the hidden videos and channels, and how many were left
+        out, by why (`HIDDEN_VIDEOS`, `HIDDEN_CHANNELS`). Call it before `rank`."""
+        kept, left_out = [], Counter[str]()
+        for c in candidates:
+            if c.video.id in self.hidden_videos:
+                left_out[HIDDEN_VIDEOS] += 1
+            elif self.hides_channel(c.video.channel):
+                left_out[HIDDEN_CHANNELS] += 1
+            else:
+                kept.append(c)
+        return kept, left_out
+
+    @property
+    def steering(self) -> list[StoredFeedback]:
+        """Feedback that moves similar Candidates: videos and subjects with a text."""
+        return [f for f in self.given if f.kind != CHANNEL and f.text is not None]
+
+    def unembedded(self, model: str) -> list[StoredFeedback]:
+        """Steering Feedback with no vector for `model`, e.g. saved while the Embedder was
+        unavailable: to embed (from its `text`) before ranking."""
+        return [f for f in self.steering if self._vectors.get(f.seq, (None, None))[1] != model]
+
+    def for_ranking(self, model: str) -> list[Feedback]:
+        """Feedback for `rank`: positive channels, and videos and subjects with their vector
+        for `model` (None without one)."""
+        found = []
+        for f in self.given:
+            if f.kind == CHANNEL and not f.positive:
+                continue  # hidden by `hide`
+            vector, of = self._vectors.get(f.seq, (None, None))
+            found.append(Feedback(f.kind, f.positive, f.label, vector if of == model else None))
+        return found
 
 
 @dataclass(frozen=True)
