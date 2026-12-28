@@ -1280,15 +1280,13 @@ def candidate_gatherer(
         current = taste()
         vectors: list[NDArray[np.float32] | None] = [None] * len(videos)
         request_vector: NDArray[np.float32] | None = None
-        in_order = "Listed in YouTube's order" + (
-            "." if request is None else ", those fitting the Request first."
-        )
+        unranked: list[str] = []  # why not ranked by taste; the order is told once fit is known
         if not current.videos:
             why = embedder_unavailable() or (
                 "no video watched most of or liked has a vector yet (they may still be "
                 "being embedded)."
             )
-            notices.append(f"Not ranked by taste: {why} {in_order}")
+            unranked.append(f"Not ranked by taste: {why}")
         unembedded = given.unembedded(embedder.model)
         embedded: list[tuple[int, NDArray[np.float32], str]] = []
         if videos and (current.videos or request is not None or always_embed):
@@ -1300,9 +1298,7 @@ def candidate_gatherer(
             wait_until(end, [embedding])
             try:
                 if not embedding.done():
-                    notices.append(
-                        f"Not ranked by taste: embedding the Candidates took too long. {in_order}"
-                    )
+                    unranked.append("Not ranked by taste: embedding the Candidates took too long.")
                 else:
                     found = list(embedding.result())
                     asked = found.pop() if request is not None else None
@@ -1313,15 +1309,21 @@ def candidate_gatherer(
                     vectors, request_vector = list(found[: len(videos)]), asked
             except EmbedderUnavailable as e:
                 log.warning("Ranking by taste skipped: %s", e)
-                notices.append(f"Not ranked by taste: {e} {in_order}")
+                unranked.append(f"Not ranked by taste: {e}")
             except Exception:
                 log.exception("Embedding Candidates failed")
-                notices.append(
-                    "Not ranked by taste: embedding failed unexpectedly (see the server log). "
-                    + in_order
+                unranked.append(
+                    "Not ranked by taste: embedding failed unexpectedly (see the server log)."
                 )
         candidates = [Candidate(d, places[d.id], v) for d, v in zip(videos, vectors, strict=True)]
         fit = None if request is None else Request(request, request_vector)
+        fit_known = request_vector is not None or any(
+            YOUTUBE_SEARCH in c.places for c in candidates
+        )
+        in_order = "Listed in YouTube's order" + (
+            ", those fitting the Request first." if fit_known else "."
+        )
+        notices.extend(f"{why} {in_order}" for why in unranked)
         if given.steering and videos and (not current.videos or any(v is None for v in vectors)):
             notices.append("Feedback on similar videos and subjects isn't applied either.")
         given = GivenFeedback(given.given, {seq: (v, m) for seq, v, m in embedded})

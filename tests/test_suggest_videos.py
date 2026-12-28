@@ -823,6 +823,8 @@ async def test_with_neither_search_nor_vectors_fit_is_unknown_and_new_channels_k
     assert "newc0000001" in ids(found)
     assert not any("Request" in i["reason"] for i in found["items"])
     assert "quota is used up" in found["notice"]
+    assert "Listed in YouTube's order." in found["notice"]
+    assert "fitting the Request" not in found["notice"]
 
 
 class SlowSearch(FakeDataApi):
