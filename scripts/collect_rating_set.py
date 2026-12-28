@@ -124,9 +124,12 @@ def main(
             collected = []
             for n, text in enumerate(requests, start=1):
                 print(f"Request {n}: {text or '(none)'}", file=sys.stderr)
-                collected.append(
-                    pick(f"r{n}", gather(text, None), args.per_request, args.baseline, rng)
-                )
+                gathered = gather(text, None)
+                # Feedback saved without a vector, embedded to rank: saved in the frozen
+                # copy (never the live Store), so the replay applies it as collection did.
+                for seq, vector, model in gathered.embedded_feedback:
+                    store.set_feedback_vector(seq, vector, model)
+                collected.append(pick(f"r{n}", gathered, args.per_request, args.baseline, rng))
         finally:
             store.close()
         write_set(work, RatingSet(clock(), embedder.model, collected, seed, frozen))

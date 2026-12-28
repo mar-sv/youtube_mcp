@@ -360,11 +360,56 @@ def test_feedback_that_cant_be_applied_offline_is_reported(
     store.add_feedback(
         SUBJECT, "zebra baking", False, "zebra baking", "zebra baking", None, None, given
     )
-    store.add_feedback(VIDEO, video_id(2, NEW, 5), False, "a title", None, None, None, given)
+    # In the ranking's top 5 of r2 without it.
+    store.add_feedback(VIDEO, video_id(2, NEW, 0), False, "a title", None, None, None, given)
     store.close()
 
     out = run(rated, capsys)[1]
+    shown = run(rated, capsys, "--show-text")[1]
 
     assert "1 without a vector for fake-embedder: not applied" in out
     assert "Candidates hidden by Feedback: 1" in out
     assert "zebra" not in out
+    assert "story 2.0" not in " ".join(picks(shown, "r2", "ranking"))
+    assert len(picks(shown, "r2", "ranking")) == 5
+
+
+def picks(shown: str, request_id: str, which: str) -> list[str]:
+    """The titles in a Request's ranking or baseline top 5, from --show-text output."""
+    lines = shown.splitlines()
+    start = next(k for k, line in enumerate(lines) if line.startswith(f"{request_id} "))
+    found = []
+    for line in lines[start + 1 :]:
+        if not line.startswith("  "):
+            break
+        if line.split()[0] == which:
+            found.append(line.split(None, 2)[2])
+    return found
+
+
+def test_subject_feedback_with_a_stored_vector_changes_the_rankings_picks(
+    rated: RatedSet, capsys: pytest.CaptureFixture[str]
+):
+    rated.rate()
+    before = picks(run(rated, capsys, "--show-text")[1], "r2", "ranking")
+    assert any("story 2.0 " in p for p in before)
+    assert not any("story 2.5 " in p for p in before)
+    # "Less of" a subject whose stored vector is close to that one Candidate only.
+    (target,) = rated.embedder.embed(
+        [embedding_text("Trail running zebra story 2.0", "Newcomer 0", None)]
+    )
+    vector = target.copy()
+    vector[0] = 0.09  # the running axis: shared with every Candidate, so mostly left out
+    store = Store(rated.folder / STORE)
+    given = datetime(2026, 1, 1, tzinfo=UTC)
+    store.add_feedback(
+        SUBJECT, "a subject", False, "a subject", "a subject", vector, rated.embedder.model, given
+    )
+    store.close()
+
+    out = run(rated, capsys, "--show-text")[1]
+
+    after = picks(out, "r2", "ranking")
+    assert not any("story 2.0 " in p for p in after)
+    assert any("story 2.5 " in p for p in after)
+    assert "not applied" not in out

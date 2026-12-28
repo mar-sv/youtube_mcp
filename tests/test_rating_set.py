@@ -26,6 +26,7 @@ from youtube_mcp.store import Store, embedding_text
 from youtube_mcp.suggest import (
     CHANNEL,
     HOME_FEED,
+    SUBJECT,
     VIDEO,
     YOUTUBE_SEARCH,
     SuggestSettings,
@@ -310,3 +311,20 @@ def test_the_rating_order_is_shuffled_and_the_same_for_the_same_seed(world: Worl
     assert sorted(order) == sorted(stored)
     assert order != stored
     assert rating_order(found, seed=7) == order
+
+
+def test_feedback_embedded_while_collecting_is_saved_in_the_frozen_copy_only(world: World):
+    # Saved while the Embedder was unavailable: no vector yet.
+    store = Store(world.live)
+    when = FakeClock()()
+    store.add_feedback(SUBJECT, "bread", False, "bread", "bread", None, None, when)
+    store.close()
+
+    world.collect()
+
+    (frozen,) = frozen_store(world.out).feedback()
+    assert frozen.model == world.embedder.model
+    assert frozen.vector is not None
+    assert np.array_equal(frozen.vector, FakeEmbedder().embed(["bread"])[0])
+    (live,) = Store(world.live).feedback()
+    assert live.vector is None and live.model is None  # the live Store is never written
