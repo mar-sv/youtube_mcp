@@ -228,7 +228,48 @@ def test_it_is_usable_by_keyboard_and_on_a_phone(page: Page):
     for key in "1234":
         assert f'data-key="{key}"' in html  # number keys answer
     assert "keydown" in html and "ArrowLeft" in html and "ArrowRight" in html
-    assert "autofocus" in html
+    assert "e.repeat" in html  # a held key doesn't answer the next item too
+    assert "autofocus" not in html  # nor does a stray Enter or Space
+
+
+def test_the_page_cannot_be_framed(page: Page):
+    response = page.request("GET", "/item/1")
+
+    assert response.headers["X-Frame-Options"] == "DENY"
+    assert "frame-ancestors 'none'" in response.headers["Content-Security-Policy"]
+
+
+def test_markup_in_youtube_text_and_the_request_is_shown_as_text(tmp_path: Path):
+    markup = '<script>alert(1)</script><img src=x onerror="alert(2)">'
+    v = video("vid00000001", f"Title {markup}", f"Channel {markup}").model_copy(
+        update={"description": f"Description {markup}"}
+    )
+    found = RatingSet(
+        datetime(2026, 1, 1, tzinfo=UTC),
+        "fake-embedder",
+        [
+            SetRequest(
+                "r1",
+                f"Request {markup}",
+                np.ones(4, np.float32),
+                [Candidate(v, {YOUTUBE_SEARCH: 0}, np.ones(4, np.float32))],
+                baseline=["vid00000001"],
+            )
+        ],
+    )
+    folder = tmp_path / "set"
+    folder.mkdir()
+    write_set(folder, found)
+    page = Page(folder)
+    try:
+        html = page.get("/item/1")
+    finally:
+        page.close()
+
+    assert "<script>alert" not in html and "<img src=x" not in html
+    escaped = "&lt;script&gt;alert(1)&lt;/script&gt;&lt;img src=x onerror=&quot;alert(2)&quot;&gt;"
+    for label in ("Title", "Channel", "Description", "Request"):
+        assert f"{label} {escaped}" in html, label
 
 
 def test_bad_requests_are_refused(page: Page):
@@ -239,6 +280,7 @@ def test_bad_requests_are_refused(page: Page):
     cross_site = {"Origin": "https://evil.example"}
     body = urlencode({"answer": "watch-new"})
     assert page.request("POST", "/item/1", body, cross_site).status == 403
+    assert page.request("POST", "/item/1", None, {"Content-Length": "-1"}).status == 400
     assert saved(page.folder).by_item == {}
 
 

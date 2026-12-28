@@ -22,6 +22,7 @@ sample of the rest, up to `--per-request`.
 import argparse
 import os
 import random
+import secrets
 import shutil
 import sqlite3
 import sys
@@ -33,7 +34,6 @@ from pathlib import Path
 from scripts.rating_set import (
     RATINGS_FILE,
     SET_FILE,
-    STORE_FILE,
     RatingSet,
     SetRequest,
     outside_repo,
@@ -70,7 +70,7 @@ def main(
     parser.add_argument(
         "--overwrite",
         action="store_true",
-        help="replace an existing set in --out, deleting its Ratings",
+        help="replace an existing set in --out, moving it and its Ratings to a backup folder",
     )
     args = parser.parse_args(argv)
 
@@ -81,11 +81,11 @@ def main(
     if live.parent == out:
         raise SystemExit("--out must not be the live Store's folder.")
     requests = read_requests(args.requests)
-    existing = [n for n in (SET_FILE, STORE_FILE, RATINGS_FILE) if (out / n).exists()]
+    existing = [p.name for p in set_files(out)]
     if existing and not args.overwrite:
         raise SystemExit(
             f"{out} already holds {', '.join(existing)}; pass --overwrite to replace the set "
-            "and delete its Ratings."
+            "(it and its Ratings are moved to a backup folder)."
         )
 
     if session is None:
@@ -106,9 +106,10 @@ def main(
     work = out / ".collecting"
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir()
+    frozen = f"store-{secrets.token_hex(4)}.db"
     try:
-        freeze(live, work / STORE_FILE)
-        store = Store(work / STORE_FILE)
+        freeze(live, work / frozen)
+        store = Store(work / frozen)
         try:
             gather = offline_gatherer(
                 SETTINGS,
@@ -118,7 +119,8 @@ def main(
                 clock=clock,
                 embedder=embedder,
             )
-            rng = random.Random()
+            seed = secrets.randbelow(2**32)
+            rng = random.Random(seed)
             collected = []
             for n, text in enumerate(requests, start=1):
                 print(f"Request {n}: {text or '(none)'}", file=sys.stderr)
@@ -127,15 +129,54 @@ def main(
                 )
         finally:
             store.close()
-        write_set(work, RatingSet(clock(), embedder.model, collected))
-        for name in (SET_FILE, STORE_FILE, RATINGS_FILE):
-            (out / name).unlink(missing_ok=True)
-        for name in (STORE_FILE, SET_FILE):
-            (work / name).replace(out / name)
+        write_set(work, RatingSet(clock(), embedder.model, collected, seed, frozen))
+        backup = install(work, out, frozen)
     finally:
         shutil.rmtree(work, ignore_errors=True)
     total = sum(len(r.candidates) for r in collected)
     print(f"Collected {total} Candidates for {len(collected)} Requests in {out}.")
+    if backup:
+        print(f"The previous set and its Ratings are in {backup}.")
+
+
+def set_files(folder: Path) -> list[Path]:
+    """The files of a set in `folder`: set, frozen Stores and Ratings (not backups)."""
+    found = [folder / n for n in (SET_FILE, RATINGS_FILE) if (folder / n).exists()]
+    return found + sorted(folder.glob("store*.db"))
+
+
+def install(work: Path, out: Path, frozen: str) -> Path | None:
+    """Move the new set from `work` into `out`; returns the backup folder holding the set
+    it replaces, with its frozen Store and Ratings, if there was one.
+
+    At every step `out` holds a complete set: the old one is linked into the backup first,
+    its Ratings moved there (they don't belong to the new set), the new frozen Store moved
+    in under its own name, then `set.json` replaced in one step, and only then the old
+    Stores removed."""
+    old = set_files(out)
+    backup = None
+    if old:
+        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+        backup = out / f"backup-{stamp}"
+        n = 1
+        while backup.exists():
+            n += 1
+            backup = out / f"backup-{stamp}-{n}"
+        backup.mkdir()
+        for path in old:
+            if path.name != RATINGS_FILE:
+                try:
+                    os.link(path, backup / path.name)
+                except OSError:
+                    shutil.copy2(path, backup / path.name)
+        if (out / RATINGS_FILE).exists():
+            (out / RATINGS_FILE).replace(backup / RATINGS_FILE)
+    (work / frozen).replace(out / frozen)
+    (work / SET_FILE).replace(out / SET_FILE)
+    for path in old:
+        if path.name not in (SET_FILE, RATINGS_FILE, frozen):
+            path.unlink(missing_ok=True)
+    return backup
 
 
 def read_requests(path: Path) -> list[str | None]:

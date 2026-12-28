@@ -110,7 +110,10 @@ def make_handler(session: RatingSession) -> type[BaseHTTPRequestHandler]:
             n = self._item(urlsplit(self.path).path)
             if n is None:
                 return
-            length = int(self.headers.get("Content-Length") or 0)
+            try:
+                length = max(0, int(self.headers.get("Content-Length") or 0))
+            except ValueError:
+                length = 0
             form = parse_qs(self.rfile.read(min(length, 10_000)).decode("utf-8", "replace"))
             answer = ANSWERS.get((form.get("answer") or [""])[0])
             if answer is None:
@@ -150,6 +153,8 @@ def make_handler(session: RatingSession) -> type[BaseHTTPRequestHandler]:
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
             self.end_headers()
             self.wfile.write(data)
 
@@ -202,10 +207,9 @@ def _item(session: RatingSession, n: int) -> str:
     buttons = []
     for key, (value, (watch, knew, label)) in enumerate(ANSWERS.items(), start=1):
         pressed = rating is not None and (rating.would_watch, rating.knew) == (watch, knew)
-        focus = " autofocus" if key == 1 else ""
         buttons.append(
             f'<button name="answer" value="{value}" data-key="{key}" '
-            f'aria-pressed="{"true" if pressed else "false"}"{focus}>'
+            f'aria-pressed="{"true" if pressed else "false"}">'
             f"<kbd>{key}</kbd> {label}</button>"
         )
     prev = f'<a href="/item/{n - 1}" rel="prev">← Previous</a>' if n > 1 else "<span></span>"
@@ -273,7 +277,8 @@ nav { display: flex; justify-content: space-between; gap: 1rem; margin: 1rem 0; 
 
 SCRIPT = """
 document.addEventListener('keydown', e => {
-  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  // A held key repeats: it must not answer the next item too.
+  if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
   const button = document.querySelector(`button[data-key="${e.key}"]`);
   if (button) { button.click(); return; }
   const rel = {ArrowLeft: 'prev', ArrowRight: 'next'}[e.key];

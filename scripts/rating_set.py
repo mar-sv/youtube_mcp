@@ -7,10 +7,13 @@ so never inside the repo) holding:
   (null: no Request) and vector, its Candidates with their details, every source that
   listed them with their place (0 = top) and their vectors, and `baseline`, the set's
   Candidates in YouTube's own order (home feed without a Request, YouTube search with one).
-- `store.db`: a frozen copy of the Store taken when the set was collected, so that later
-  watches can't leak into a replay (`frozen_store`).
+- `store-<token>.db`, named in `set.json`: a frozen copy of the Store taken when the set
+  was collected, so that later watches can't leak into a replay (`frozen_store`). Each set
+  has its own name, so a new set replaces an old one by replacing `set.json` alone.
 - `ratings.json`: the Ratings, kept apart from the set so that nothing reading the set
   sees them (`load_ratings`), with the seed of the shuffled rating order.
+- `backup-<time>/`: a set replaced with `--overwrite`, with its frozen Store and Ratings;
+  a set folder in its own right.
 
 Vectors are stored as float32 values written as JSON numbers, which read back exactly.
 """
@@ -33,6 +36,7 @@ from youtube_mcp.suggest import HOME_FEED, YOUTUBE_SEARCH, Candidate, Request
 
 SET_FILE = "set.json"
 STORE_FILE = "store.db"
+"""The frozen Store's name when `set.json` names none."""
 RATINGS_FILE = "ratings.json"
 FORMAT = 1
 REPO = Path(__file__).resolve().parent.parent
@@ -69,6 +73,10 @@ class RatingSet:
     model: str
     """The Embedder model of every vector, in the set and in the frozen Store."""
     requests: list[SetRequest]
+    sample_seed: int | None = None
+    """Seeded the random sample of each Request's Candidates."""
+    store_file: str = STORE_FILE
+    """The frozen Store's file name in the set folder."""
 
 
 @dataclass(frozen=True)
@@ -94,6 +102,8 @@ def load_set(folder: Path) -> RatingSet:
     return RatingSet(
         collected_at=datetime.fromisoformat(data["collected_at"]),
         model=data["model"],
+        sample_seed=data.get("sample_seed"),
+        store_file=data.get("store", STORE_FILE),
         requests=[
             SetRequest(
                 id=r["id"],
@@ -118,6 +128,8 @@ def write_set(folder: Path, rating_set: RatingSet) -> None:
         "format": FORMAT,
         "collected_at": rating_set.collected_at.isoformat(),
         "model": rating_set.model,
+        "sample_seed": rating_set.sample_seed,
+        "store": rating_set.store_file,
         "requests": [
             {
                 "id": r.id,
@@ -142,7 +154,13 @@ def write_set(folder: Path, rating_set: RatingSet) -> None:
 
 def frozen_store(folder: Path) -> Store:
     """The Store as it was when the set was collected. Opening it may migrate this copy."""
-    return Store(folder / STORE_FILE)
+    return Store(folder / store_file(folder))
+
+
+def store_file(folder: Path) -> str:
+    """The name of the set's frozen Store."""
+    data = json.loads((folder / SET_FILE).read_text(encoding="utf-8"))
+    return Path(data.get("store") or STORE_FILE).name
 
 
 def load_ratings(folder: Path) -> Ratings | None:

@@ -206,9 +206,50 @@ def test_an_existing_set_is_kept_unless_overwrite_is_given(world: World):
     assert (world.out / "set.json").read_bytes() == first
     assert (world.out / "ratings.json").read_text(encoding="utf-8") == "{}"
 
+
+def test_overwrite_moves_the_old_set_and_its_ratings_to_a_backup(
+    world: World, capsys: pytest.CaptureFixture[str]
+):
+    world.collect()
+    old_set = (world.out / "set.json").read_bytes()
+    old_watched = [w.id for w in frozen_store(world.out).all_watched()]
+    (world.out / "ratings.json").write_text("{}", encoding="utf-8")
+    world.session.home.reverse()
+
     world.collect("--overwrite")
+
     assert load_set(world.out).requests[1].baseline[0] == "home0000059"
     assert not (world.out / "ratings.json").exists()  # they rated the old set
+    (backup,) = [p for p in world.out.iterdir() if p.is_dir()]
+    assert str(backup) in capsys.readouterr().out
+    # The backup is a whole set again: set, frozen Store and Ratings.
+    assert (backup / "set.json").read_bytes() == old_set
+    assert (backup / "ratings.json").read_text(encoding="utf-8") == "{}"
+    assert [w.id for w in frozen_store(backup).all_watched()] == old_watched
+
+    world.collect("--overwrite")  # a second backup beside the first
+    assert len([p for p in world.out.iterdir() if p.is_dir()]) == 2
+
+
+def test_a_failed_overwrite_leaves_the_old_set_and_ratings_in_place(world: World):
+    world.collect()
+    old_set = (world.out / "set.json").read_bytes()
+    (world.out / "ratings.json").write_text("{}", encoding="utf-8")
+    world.embedder.error = RuntimeError("embedding broke")
+
+    with pytest.raises(SystemExit, match="Embedding failed"):
+        world.collect("--overwrite")
+
+    assert (world.out / "set.json").read_bytes() == old_set
+    assert (world.out / "ratings.json").read_text(encoding="utf-8") == "{}"
+    assert frozen_store(world.out).all_watched()
+    assert sorted(p.name for p in world.out.iterdir() if p.is_dir()) == []
+
+
+def test_the_random_samples_seed_is_recorded(world: World):
+    world.collect()
+
+    assert isinstance(load_set(world.out).sample_seed, int)
 
 
 def test_output_inside_the_repo_is_refused(world: World):

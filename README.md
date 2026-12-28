@@ -109,15 +109,17 @@ Two scripts build the blind rating test of ADR 0005. Everything they write stays
    them; a line with just `-` means no Request; blank lines and `#` lines are ignored.
 2. Collect: `uv run python -m scripts.collect_rating_set`. For each Request it gathers
    Candidates exactly as `suggest_videos` does (home feed, Up next, one YouTube search per
-   Request: 100 quota units each; Seen and Liked videos and Shorts left out) and keeps
-   about 20: YouTube's own top 5 (home feed without a Request, search with one), the
-   current ranking's picks, then random others. It stores their details, sources and
-   vectors in `set.json`, and a frozen copy of the Store as `store.db`. The live Store is
-   only read, through a read-only connection, so the server can keep running. It needs
-   the logged-in Firefox profile, `YOUTUBE_API_KEY` and the embedding model, as the server
-   does. An existing set is never replaced unless you pass `--overwrite`, which also
-   deletes its Ratings. Options: `--requests`, `--store`, `--out`, `--per-request`,
-   `--baseline`.
+   Request: 100 quota units each; Seen and Liked videos, Shorts and resting videos left
+   out) and keeps about 20: YouTube's own top 5 (home feed without a Request, search with
+   one), the current ranking's picks, then random others. It stores their details,
+   sources and vectors in `set.json`, and a frozen copy of the Store as
+   `store-<token>.db`, named in `set.json`. The live Store is only read, through a
+   read-only connection, so the server can keep running; collecting logs no Suggestion.
+   It needs the logged-in Firefox profile, `YOUTUBE_API_KEY` and the embedding model, as
+   the server does. An existing set is never replaced unless you pass `--overwrite`; then
+   the old set, its frozen Store and its Ratings are moved to a `backup-<time>/` folder
+   inside the set folder (the script prints which), and a failed run leaves the old set
+   as it was. Options: `--requests`, `--store`, `--out`, `--per-request`, `--baseline`.
 3. Rate: `uv run python -m scripts.rate --port 8765`, then open the printed URL
    (`http://127.0.0.1:8765/`). Each page shows a Request, then one Candidate's thumbnail,
    title, channel, length and short description, never where it came from, in a shuffled
