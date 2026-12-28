@@ -4,6 +4,7 @@ temporary folder, with a fake session, Data API and Embedder (spec #26, ticket #
 import logging
 import shutil
 import sqlite3
+from datetime import timedelta
 from pathlib import Path
 
 import numpy as np
@@ -11,7 +12,15 @@ import pytest
 from fastmcp import Client
 
 from scripts.collect_rating_set import main as collect
-from scripts.rating_set import frozen_store, load_set, rating_order
+from scripts.rating_set import (
+    Rating,
+    Ratings,
+    frozen_store,
+    load_set,
+    rating_order,
+    save_ratings,
+)
+from scripts.replay import main as replay
 from tests.fakes import (
     FakeClock,
     FakeDataApi,
@@ -22,10 +31,11 @@ from tests.fakes import (
     up_next,
     video,
 )
-from youtube_mcp.data_api import QuotaExceeded
+from youtube_mcp.data_api import QuotaExceeded, VideoDetails
 from youtube_mcp.server import create_server, taste_from_store
 from youtube_mcp.store import Store, embedding_text
 from youtube_mcp.suggest import (
+    ADJACENT,
     CHANNEL,
     HOME_FEED,
     SUBJECT,
@@ -399,7 +409,7 @@ def test_no_source_answering_exits_naming_the_request_by_id_only(
         world.collect()
     message = str(failed.value)
     out, err = capfd.readouterr()
-    assert "No source" in message and "r1" in message and "--show-text" in message
+    assert "Gathering Candidates failed for r1" in message and "--show-text" in message
     for shown in (message, out, err):
         assert REQUEST not in shown and SECRET_TITLE not in shown
 
@@ -424,3 +434,172 @@ def test_log_records_that_name_watched_videos_reach_stderr_only_with_show_text(
 
     err = capfd.readouterr().err
     assert SECRET_TITLE in err and "Up next broke" in err
+
+
+def test_a_failed_details_fetch_exits_without_blaming_the_sources(world: World):
+    class DetailsFail(FakeDataApi):
+        def get_videos(self, ids: list[str]) -> list[VideoDetails]:
+            raise QuotaExceeded()
+
+    world.data_api = DetailsFail(results=world.data_api.results)
+
+    with pytest.raises(SystemExit) as failed:
+        world.collect()
+    message = str(failed.value)
+    assert "No source" not in message
+    assert "Gathering Candidates failed for r1" in message and "--show-text" in message
+    assert REQUEST not in message and SECRET_TITLE not in message
+
+
+def test_a_source_failing_after_collection_ends_prints_nothing_without_show_text(
+    world: World, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+):
+    last_resort_logging(monkeypatch)
+    world.collect()
+    capfd.readouterr()
+
+    # E.g. a hung Up next of the last Request, failing as the script exits.
+    logging.getLogger("youtube_mcp.server").warning("Up next of “%s” failed", SECRET_TITLE)
+
+    assert SECRET_TITLE not in capfd.readouterr().err
+
+
+MARATHON, RACE = "trail marathon", "ultra race"
+EVERY_INPUT = (
+    f"{REQUEST} | search={MARATHON}; search={RACE}; familiarity=adjacent; max_age_days=30;"
+    " popular; max_minutes=15"
+)
+
+
+def dated(v: VideoDetails, days_old: int, views: int = 1000) -> VideoDetails:
+    published = FakeClock()() - timedelta(days=days_old)
+    return v.model_copy(update={"published_at": published, "view_count": views})
+
+
+def with_inputs(world: World) -> None:
+    """Search results for MARATHON (`mara…`) and RACE (`race…`), with publish dates: the
+    top marathon is too long for 15 minutes, the second race too old for 30 days."""
+    marathon = [
+        dated(video(f"mara{n:07d}", f"Trail marathon {n}", f"Racer {n}"), 3) for n in range(12)
+    ]
+    race = [dated(video(f"race{n:07d}", f"Ultra race {n}", f"Pacer {n}"), 5) for n in range(12)]
+    marathon[0] = marathon[0].model_copy(update={"duration_seconds": 3600})
+    race[1] = dated(race[1], 90)
+    world.data_api.videos.update({v.id: v for v in [*marathon, *race]})
+    world.data_api.results[MARATHON] = [v.id for v in marathon]
+    world.data_api.results[RACE] = [v.id for v in race]
+
+
+def test_every_input_of_a_request_reaches_gathering_and_the_set(world: World):
+    with_inputs(world)
+    world.requests.write_text(f"{EVERY_INPUT}\n-\n", encoding="utf-8")
+
+    world.collect()
+
+    # The searches replace the Request's words, limited to the maximum age.
+    assert [q for q, _ in world.data_api.searches] == [MARATHON, RACE]
+    assert set(world.data_api.published_after) == {FakeClock()() - timedelta(days=30)}
+    asked, without = load_set(world.out).requests
+    assert asked.text == REQUEST
+    assert [s.text for s in asked.searches] == [MARATHON, RACE]
+    vector = asked.searches[0].vector
+    assert vector is not None and np.array_equal(vector, FakeEmbedder().embed([MARATHON])[0])
+    assert asked.searches[1].vector is not None
+    assert asked.familiarity == ADJACENT and asked.popular
+    assert asked.max_age_days == 30 and asked.max_minutes == 15
+    request = asked.request
+    assert request is not None and request.familiarity == ADJACENT and request.popular
+    assert request.max_age_days == 30
+    assert [t for _, t, _ in request.targets] == [MARATHON, RACE]
+    # The baseline: both searches' results in turns, within the same limits; home feed
+    # videos have no publish date, so the maximum age leaves them out of both.
+    assert asked.baseline[:5] == [
+        "mara0000001",
+        "race0000000",
+        "mara0000002",
+        "race0000002",
+        "mara0000003",
+    ]
+    assert asked.baseline_source == "YouTube searches"
+    ids = {c.video.id for c in asked.candidates}
+    assert not ids & {"mara0000000", "race0000001"}
+    assert not any(i.startswith("home") for i in ids)
+    assert without.request is None and without.baseline_source == HOME_FEED
+
+
+def test_collect_rate_and_replay_run_end_to_end_with_every_input(
+    world: World, capsys: pytest.CaptureFixture[str]
+):
+    with_inputs(world)
+    world.requests.write_text(
+        f"{EVERY_INPUT}\n-\n- | search={RACE}; familiarity=new\n", encoding="utf-8"
+    )
+    world.collect()
+    capsys.readouterr()
+    found = load_set(world.out)
+    third = found.requests[2]
+    assert third.text is None and [s.text for s in third.searches] == [RACE]
+    assert third.baseline_source == YOUTUBE_SEARCH
+    assert third.request is not None and third.request.familiarity == "new"
+
+    # Rate: the race videos are the Finds.
+    by_item = {
+        (r.id, c.video.id): Rating(c.video.id.startswith("race"), False, FakeClock()())
+        for r in found.requests
+        for c in r.candidates
+    }
+    save_ratings(world.out, Ratings(3, by_item, found.store_file))
+    verdict = replay(["--set", str(world.out)])
+
+    out = capsys.readouterr().out
+    assert verdict in ("PASS", "FAIL", "UNDECIDED")
+    assert "YouTube searches" in out
+    assert "not tuned" in out and "near_duplicate_similarity" in out
+    for secret in (REQUEST, MARATHON, RACE, SECRET_TITLE):
+        assert secret not in out, secret
+
+
+BAD_LINES = {
+    "unknown input": f"{REQUEST} | colour=blue",
+    "familiarity": f"{REQUEST} | familiarity=odd",
+    "max_age_days": f"{REQUEST} | max_age_days=0",
+    "max_minutes": f"{REQUEST} | max_minutes=ten",
+    "at most 3 searches": f"{REQUEST} | search=a; search=b; search=c; search=d",
+    "empty search": f"{REQUEST} | search=",
+    "popular": f"{REQUEST} | popular=maybe",
+    "given twice": f"{REQUEST} | familiarity=new; familiarity=usual",
+    "over 200 characters": f"{REQUEST} {'x' * 200}",
+    "over 100 characters": f"{REQUEST} | search={'y' * 101}",
+    "the same as line 2": f"{REQUEST} | popular\n{REQUEST} | popular",
+}
+
+
+@pytest.mark.parametrize("problem", BAD_LINES)
+def test_a_bad_requests_file_is_refused_before_any_quota_is_spent(world: World, problem: str):
+    world.requests.write_text(f"-\n{BAD_LINES[problem]}\n", encoding="utf-8")
+    line = 3 if problem.startswith("the same") else 2
+
+    with pytest.raises(SystemExit) as failed:
+        world.collect()
+
+    message = str(failed.value)
+    assert problem in message and f"line {line}" in message
+    for secret in (REQUEST, "blue", "odd", "ten", "maybe", "xxx", "yyy"):
+        assert secret not in message, secret
+    assert world.data_api.searches == [] and world.data_api.calls == []
+    assert not world.out.exists()
+
+
+def test_the_quota_a_collection_will_use_is_printed_first(
+    world: World, capsys: pytest.CaptureFixture[str]
+):
+    with_inputs(world)
+    world.requests.write_text(
+        f"{REQUEST}\n-\n- | search={MARATHON}; search={RACE}\n", encoding="utf-8"
+    )
+
+    world.collect()
+
+    first = capsys.readouterr().err.splitlines()[0]
+    assert "3 YouTube searches" in first and "300 Data API quota units" in first
+    assert [q for q, _ in world.data_api.searches] == [REQUEST, MARATHON, RACE]

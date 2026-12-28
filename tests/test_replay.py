@@ -273,6 +273,31 @@ def test_no_request_or_title_is_printed_unless_asked(
     assert "Trail running zebra story 2.0 · Newcomer 0" in shown
 
 
+def test_the_ranking_uses_each_requests_stored_inputs(
+    rated: RatedSet, capsys: pytest.CaptureFixture[str]
+):
+    rated.rate()
+    assert row(run(rated, capsys)[1], "r2")[2] == "5"
+
+    # r2 asked for popular videos, and only the favourite channels' are much viewed.
+    r2 = rated.set.requests[1]
+    viewed = [
+        replace(c, video=c.video.model_copy(update={"view_count": 10_000_000}))
+        if c.video.id.startswith(FAVOURITE)
+        else c
+        for c in r2.candidates
+    ]
+    requests = list(rated.set.requests)
+    requests[1] = replace(r2, candidates=viewed, popular=True)
+    write_set(rated.folder, replace(rated.set, requests=requests))
+
+    out = run(rated, capsys)[1]
+
+    assert row(out, "r2")[2] == "0"
+    assert row(out, "r3")[2] == "5"
+    assert "popular_boost" in out and "not tuned" in out
+
+
 def test_ratings_of_another_set_are_refused(rated: RatedSet):
     rated.rate()
     write_set(rated.folder, replace(rated.set, store_file="store-0other00.db"))

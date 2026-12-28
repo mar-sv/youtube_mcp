@@ -6,17 +6,23 @@ Usage: uv run python -m scripts.collect_rating_set [--requests FILE] [--store DB
     [--out FOLDER] [--per-request 20] [--baseline 5] [--overwrite] [--show-text]
 
 Uses the real YouTube session (Firefox), the Data API (YOUTUBE_API_KEY; one search per
-Request, 100 quota units each) and the local embedding model. The Requests file (default
-~/.youtube_mcp/rating_requests.txt) holds one Request per line; `-` alone means no
-Request; blank lines and lines starting with `#` are ignored.
+search given, else one for a Request's words, 100 quota units each; the total is printed
+first) and the local embedding model. The Requests file (default
+~/.youtube_mcp/rating_requests.txt) holds one Request per line: its words (`-` for no
+Request), then optionally `|` and suggest_videos' other inputs separated by `;`:
+`search=<query>` (once per search, at most 3), `familiarity=usual|adjacent|new`,
+`max_age_days=<n>`, `popular`, `max_minutes=<n>`. Blank lines and lines starting with
+`#` are ignored. A bad file is refused, naming the line but none of its text, before any
+quota is spent.
 
 The live Store (default ~/.youtube_mcp/youtube_mcp.db) is only read, through a read-only
 connection, and copied into the set folder; everything else works on that copy, so the
 server may keep running. Logs no Suggestion.
 
-Each Request's Candidates are the baseline's top `--baseline` (home feed order without a
-Request, YouTube search order with one), then the current ranking's picks, then a random
-sample of the rest, up to `--per-request`.
+Each Request's Candidates are the baseline's top `--baseline` (YouTube's order for the
+Request's searches, taken in turns, or for its words; the home feed without either), then
+the current ranking's picks, then a random sample of the rest, up to `--per-request`.
+Gathering applies the maximum age and length to every source, so to both.
 
 Names Requests by id (r1, r2, ...) only: their text, the gathering notices and the logged
 warnings (which can name watched videos) are printed only with --show-text; without it,
@@ -33,8 +39,10 @@ import sqlite3
 import sys
 from collections.abc import Iterator, Sequence
 from contextlib import closing, contextmanager
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import cast, get_args
 
 from fastmcp.exceptions import ToolError
 
@@ -43,17 +51,35 @@ from scripts.rating_set import (
     SET_FILE,
     RatingSet,
     SetRequest,
+    baseline_order,
     outside_repo,
     write_set,
 )
 from youtube_mcp.data_api import DataApi
 from youtube_mcp.embedder import Embedder
-from youtube_mcp.server import Clock, Gathered, offline_gatherer
+from youtube_mcp.server import (
+    REQUEST_MAX_LENGTH,
+    SEARCH_MAX_LENGTH,
+    Clock,
+    Gathered,
+    offline_gatherer,
+    suggest_request,
+)
 from youtube_mcp.session import YouTubeSession
 from youtube_mcp.store import Store, default_path
-from youtube_mcp.suggest import HOME_FEED, YOUTUBE_SEARCH, Request, SuggestSettings, rank
+from youtube_mcp.suggest import (
+    MAX_SEARCHES,
+    USUAL,
+    Familiarity,
+    Request,
+    SuggestSettings,
+    rank,
+)
 
 NO_REQUEST = "-"
+INPUTS = ("search", "familiarity", "max_age_days", "popular", "max_minutes")
+"""The inputs a Requests file line can give after `|`."""
+SEARCH_QUOTA = 100
 SETTINGS = SuggestSettings(time_limit_seconds=120, finish_seconds=60)
 """suggest_videos' settings, with more time: a slow source would leave a hole in the set."""
 
@@ -98,6 +124,10 @@ class _Counter(logging.Handler):
         self.count += 1
 
 
+class _Swallow(logging.NullHandler):
+    pass
+
+
 @contextmanager
 def gathering_logs(show_text: bool) -> Iterator[None]:
     """Log records (warnings and up) printed to stderr only if `show_text`: gathering's
@@ -115,6 +145,10 @@ def gathering_logs(show_text: bool) -> Iterator[None]:
         yield
     finally:
         logging.root.removeHandler(handler)
+        if not show_text and not any(isinstance(h, _Swallow) for h in logging.root.handlers):
+            # A source given up on may still fail, naming a watched video, as the script
+            # exits: keep the last-resort handler from printing it.
+            logging.root.addHandler(_Swallow())
         if isinstance(handler, _Counter) and handler.count:
             print(
                 f"{handler.count} warnings were logged and not shown: they can name watched "
@@ -137,6 +171,13 @@ def _collect(
     if live.parent == out:
         raise SystemExit("--out must not be the live Store's folder.")
     requests = read_requests(args.requests)
+    searches = sum(a.searches_run for a in requests)
+    print(
+        f"This collection runs {searches} YouTube search{'' if searches == 1 else 'es'}: "
+        f"{searches * SEARCH_QUOTA} Data API quota units, plus 1 for each 50 Candidates "
+        "whose details aren't cached.",
+        file=sys.stderr,
+    )
     existing = [p.name for p in set_files(out)]
     if existing and not args.overwrite:
         raise SystemExit(
@@ -178,24 +219,32 @@ def _collect(
             seed = secrets.randbelow(2**32)
             rng = random.Random(seed)
             collected = []
-            for n, text in enumerate(requests, start=1):
+            for n, asked in enumerate(requests, start=1):
+                text = asked.text
                 shown = f": {text or '(none)'}" if args.show_text else ""
                 print(f"Request r{n}{shown}", file=sys.stderr)
                 try:
-                    gathered = gather(None if text is None else Request(text), None)
-                except ToolError as e:  # no source answered; the message names them all
+                    gathered = gather(asked.request, asked.max_minutes)
+                except ToolError as e:  # e.g. no source answered, or no details
                     if args.show_text:
                         raise SystemExit(f"r{n} ({text or 'no Request'}): {e}") from None
                     raise SystemExit(
-                        f"No source of Candidates answered for r{n} (pass --show-text to see "
-                        "which failed and why)."
+                        f"Gathering Candidates failed for r{n} (pass --show-text to see why)."
                     ) from None
                 # Feedback saved without a vector, embedded to rank: saved in the frozen
                 # copy (never the live Store), so the replay applies it as collection did.
                 for seq, vector, model in gathered.embedded_feedback:
                     store.set_feedback_vector(seq, vector, model)
                 collected.append(
-                    pick(f"r{n}", gathered, args.per_request, args.baseline, rng, args.show_text)
+                    pick(
+                        f"r{n}",
+                        gathered,
+                        args.per_request,
+                        args.baseline,
+                        rng,
+                        args.show_text,
+                        asked.max_minutes,
+                    )
                 )
         finally:
             store.close()
@@ -249,16 +298,104 @@ def install(work: Path, out: Path, frozen: str) -> Path | None:
     return backup
 
 
-def read_requests(path: Path) -> list[str | None]:
-    lines = [line.strip() for line in path.expanduser().read_text(encoding="utf-8").splitlines()]
-    requests = [
-        None if line == NO_REQUEST else line for line in lines if line and not line.startswith("#")
-    ]
+@dataclass(frozen=True)
+class Asked:
+    """A line of the Requests file: suggest_videos' inputs, validated as the tool does."""
+
+    text: str | None
+    searches: tuple[str, ...] = ()
+    familiarity: Familiarity = USUAL
+    max_age_days: int | None = None
+    popular: bool = False
+    max_minutes: int | None = None
+
+    @property
+    def request(self) -> Request | None:
+        """The Request as suggest_videos gives it to gathering."""
+        return suggest_request(
+            self.text, self.searches, self.familiarity, self.max_age_days, self.popular
+        )
+
+    @property
+    def searches_run(self) -> int:
+        """YouTube searches gathering runs for it: 100 quota units each."""
+        request = self.request
+        return 0 if request is None else len(request.targets)
+
+
+def read_requests(path: Path) -> list[Asked]:
+    """The Requests file's lines. Exits on a bad one, naming its line number but none of
+    its text (the user's words, or searches made from them)."""
+    lines = path.expanduser().read_text(encoding="utf-8").splitlines()
+    requests: dict[Asked, int] = {}
+    for n, line in enumerate((line.strip() for line in lines), start=1):
+        if not line or line.startswith("#"):
+            continue
+        try:
+            asked = parse_request(line)
+        except ValueError as e:
+            raise SystemExit(f"{path} line {n}: {e}.") from None
+        if asked in requests:
+            raise SystemExit(f"{path} line {n}: the same as line {requests[asked]}.")
+        requests[asked] = n
     if not requests:
         raise SystemExit(f"{path} lists no Requests.")
-    if len(set(requests)) < len(requests):
-        raise SystemExit(f"{path} lists a Request twice.")
-    return requests
+    return list(requests)
+
+
+def parse_request(line: str) -> Asked:
+    """A Requests file line; raises ValueError saying what is wrong, never quoting it."""
+    words, bar, given = line.partition("|")
+    words = words.strip()
+    if not words:
+        raise ValueError(f"no Request words ({NO_REQUEST} for none)")
+    text = None if words == NO_REQUEST else words
+    if text is not None and len(text) > REQUEST_MAX_LENGTH:
+        raise ValueError(f"the Request is over {REQUEST_MAX_LENGTH} characters")
+    if not bar:
+        return Asked(text)
+    searches: list[str] = []
+    values: dict[str, str | None] = {}
+    for item in (i.strip() for i in given.split(";")):
+        if not item:
+            continue
+        name, equals, value = (part.strip() for part in item.partition("="))
+        if name not in INPUTS:
+            raise ValueError(f"unknown input (known: {', '.join(INPUTS)})")
+        if name == "search":
+            if not value:
+                raise ValueError("empty search")
+            if len(value) > SEARCH_MAX_LENGTH:
+                raise ValueError(f"a search is over {SEARCH_MAX_LENGTH} characters")
+            searches.append(value)
+        elif name in values:
+            raise ValueError(f"{name} given twice")
+        else:
+            values[name] = value if equals else None
+    if len(searches) > MAX_SEARCHES:
+        raise ValueError(f"at most {MAX_SEARCHES} searches")
+    familiarity = values.get("familiarity", USUAL)
+    if familiarity not in get_args(Familiarity):
+        raise ValueError(f"familiarity must be one of {', '.join(get_args(Familiarity))}")
+    if values.get("popular", None) is not None:
+        raise ValueError("popular takes no value")
+    return Asked(
+        text,
+        tuple(searches),
+        cast(Familiarity, familiarity),
+        _whole(values, "max_age_days"),
+        "popular" in values,
+        _whole(values, "max_minutes"),
+    )
+
+
+def _whole(values: dict[str, str | None], name: str) -> int | None:
+    if name not in values:
+        return None
+    value = values[name] or ""
+    if not value.isdigit() or int(value) < 1:
+        raise ValueError(f"{name} must be a whole number of at least 1")
+    return int(value)
 
 
 def freeze(live: Path, copy: Path) -> None:
@@ -276,24 +413,35 @@ def pick(
     baseline_size: int,
     rng: random.Random,
     show_text: bool = False,
+    max_minutes: int | None = None,
 ) -> SetRequest:
     """The Request's set: the baseline's top, then the ranking's picks, then a random
     sample of the other Candidates, in the order gathering listed them. A failure names
     the Request's text and the notices only if `show_text`."""
     request, candidates = gathered.request, gathered.candidates
     text = None if request is None else request.text
-    source = HOME_FEED if request is None else YOUTUBE_SEARCH
-    notice = " ".join(n for n in dict.fromkeys(gathered.notices) if n) or None
+    asked = SetRequest(
+        id=request_id,
+        text=text,
+        vector=None if request is None else request.vector,
+        candidates=[],
+        baseline=[],
+        notice=" ".join(n for n in dict.fromkeys(gathered.notices) if n) or None,
+        searches=() if request is None else request.searches,
+        familiarity=USUAL if request is None else request.familiarity,
+        max_age_days=None if request is None else request.max_age_days,
+        popular=request is not None and request.popular,
+        max_minutes=max_minutes,
+    )
     if show_text:
-        about = f"{request_id} ({text or 'no Request'}): {notice}"
+        about = f"{request_id} ({text or 'no Request'}): {asked.notice}"
     else:
         about = f"{request_id} (pass --show-text to see the Request and notices)"
-    in_baseline = sorted(
-        (c for c in candidates if source in c.places), key=lambda c: c.places[source]
-    )
+    in_baseline = baseline_order(candidates, asked.baseline_sources)
     if not in_baseline:
-        raise SystemExit(f"{source} listed no Candidates for {about}")
-    if any(c.vector is None for c in candidates) or (request and request.vector is None):
+        raise SystemExit(f"{asked.baseline_source} listed no Candidates for {about}")
+    targets = [] if request is None else request.targets
+    if any(c.vector is None for c in candidates) or any(v is None for _, _, v in targets):
         raise SystemExit(f"Embedding failed for {about}")
     chosen = dict.fromkeys(c.video.id for c in in_baseline[:baseline_size])
     for r in rank(candidates, gathered.taste, SETTINGS, request, gathered.feedback):
@@ -303,13 +451,10 @@ def pick(
     rest = [c.video.id for c in candidates if c.video.id not in chosen]
     for video_id in rng.sample(rest, max(0, min(len(rest), size - len(chosen)))):
         chosen[video_id] = None
-    return SetRequest(
-        id=request_id,
-        text=text,
-        vector=None if request is None else request.vector,
+    return replace(
+        asked,
         candidates=[c for c in candidates if c.video.id in chosen],
         baseline=[c.video.id for c in in_baseline if c.video.id in chosen],
-        notice=notice,
     )
 
 
