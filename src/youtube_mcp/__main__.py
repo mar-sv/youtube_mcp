@@ -1,4 +1,5 @@
-"""Entry point: wires the real dependencies and serves over stdio.
+"""Entry point: wires the real dependencies and serves over stdio, or over Streamable HTTP
+when YOUTUBE_MCP_HTTP_PORT is set (for remote clients such as the Claude phone app).
 
 stdout belongs to the MCP protocol, so all logging goes to stderr.
 """
@@ -34,7 +35,20 @@ def main() -> None:
         embedder=embedder,
         runner=thread_runner,
     )
-    server.run(transport="stdio", show_banner=False)
+    port = os.environ.get("YOUTUBE_MCP_HTTP_PORT")
+    if not port:
+        server.run(transport="stdio", show_banner=False)
+        return
+    # Loopback only: a tunnel (e.g. cloudflared) publishes it. The path is the secret.
+    hosts = os.environ.get("YOUTUBE_MCP_ALLOWED_HOSTS", "")
+    server.run(
+        transport="http",
+        show_banner=False,
+        host="127.0.0.1",
+        port=int(port),
+        path=os.environ.get("YOUTUBE_MCP_HTTP_PATH") or "/mcp",
+        allowed_hosts=[h.strip() for h in hosts.split(",") if h.strip()] or None,
+    )
 
 
 if __name__ == "__main__":

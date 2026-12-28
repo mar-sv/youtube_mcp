@@ -1,8 +1,15 @@
 # youtube_mcp
 
-Local MCP server (stdio) that gives Claude your YouTube taste data and public video details,
+MCP server (stdio by default, or Streamable HTTP for remote clients) that gives Claude your YouTube taste data and public video details,
 so it can suggest what to watch next. All data stays on your machine; the Store is a SQLite
 file at `~/.youtube_mcp/youtube_mcp.db`.
+
+## Remote use (e.g. Claude phone app)
+
+Set `YOUTUBE_MCP_HTTP_PORT` to serve Streamable HTTP on `127.0.0.1:<port>` instead of stdio, at
+`YOUTUBE_MCP_HTTP_PATH` (default `/mcp`). Publish it with a tunnel (e.g. cloudflared) and list the
+public hostname in `YOUTUBE_MCP_ALLOWED_HOSTS` (comma-separated); other Host headers are refused.
+There is no other auth: make the path a long random secret, e.g. `/mcp-$(openssl rand -hex 24)`.
 
 ## Tools
 
