@@ -365,16 +365,26 @@ def rank(
     ]
 
 
+def _vectors_known(candidates: Sequence[Candidate], request: Request) -> bool:
+    return request.vector is not None and all(c.vector is not None for c in candidates)
+
+
+def fit_known(candidates: Sequence[Candidate], request: Request | None) -> bool:
+    """Whether `rank` can tell which Candidates fit the Request: there is one, and either
+    it and every Candidate have vectors or some Candidate is from YouTube's search."""
+    return request is not None and (
+        _vectors_known(candidates, request) or any(YOUTUBE_SEARCH in c.places for c in candidates)
+    )
+
+
 def _fits(
     candidates: Sequence[Candidate], request: Request | None, settings: SuggestSettings
 ) -> list[bool] | None:
     """Whether each Candidate fits the Request; None without one, or when fit is unknown
-    (no vectors and no search places). Without vectors, those YouTube's search listed fit."""
-    if request is None:
+    (see `fit_known`). Without vectors, those YouTube's search listed fit."""
+    if request is None or not fit_known(candidates, request):
         return None
-    if request.vector is None or any(c.vector is None for c in candidates):
-        if not any(YOUTUBE_SEARCH in c.places for c in candidates):
-            return None
+    if not _vectors_known(candidates, request):
         return [YOUTUBE_SEARCH in c.places for c in candidates]
     wanted = _unit(request.vector).astype(np.float64)
     fits = []

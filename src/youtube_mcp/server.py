@@ -61,6 +61,7 @@ from youtube_mcp.suggest import (
     SuggestSettings,
     Taste,
     build_taste,
+    fit_known,
     rank,
     resting,
     up_next_source,
@@ -1154,6 +1155,8 @@ def candidate_gatherer(
             e = done.exception()
             if e is None:
                 return
+            if isinstance(e, ToolError) and isinstance(e.__cause__, expected):
+                e = e.__cause__  # e.g. fetch_details' Data API error, raised for the caller
             if isinstance(e, expected):
                 (log.info if isinstance(e, ApiKeyMissing) else log.warning)(
                     "%s failed after the time limit: %s", what, e
@@ -1341,11 +1344,8 @@ def candidate_gatherer(
                 )
         candidates = [Candidate(d, places[d.id], v) for d, v in zip(videos, vectors, strict=True)]
         fit = None if request is None else Request(request, request_vector)
-        fit_known = request_vector is not None or any(
-            YOUTUBE_SEARCH in c.places for c in candidates
-        )
         in_order = "Listed in YouTube's order" + (
-            ", those fitting the Request first." if fit_known else "."
+            ", those fitting the Request first." if fit_known(candidates, fit) else "."
         )
         notices.extend(f"{why} {in_order}" for why in unranked)
         if given.steering and videos and (not current.videos or any(v is None for v in vectors)):

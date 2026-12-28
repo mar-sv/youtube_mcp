@@ -911,10 +911,23 @@ async def test_an_expected_source_error_after_the_call_gave_up_is_logged_once_as
     assert "quota is used up" in late[0].getMessage() and not late[0].exc_info
 
 
+@pytest.mark.parametrize(
+    ("error", "level", "logged"),
+    [
+        (RuntimeError("details parser broke"), logging.ERROR, "details parser broke"),
+        (QuotaExceeded(), logging.WARNING, "quota is used up"),
+    ],
+)
 async def test_details_failing_after_the_call_gave_up_on_them_are_logged(
-    make_server: MakeServer, session: FakeSession, clock: FakeClock, caplog
+    make_server: MakeServer,
+    session: FakeSession,
+    clock: FakeClock,
+    caplog,
+    error: Exception,
+    level: int,
+    logged: str,
 ):
-    hang = Hang(clock, 31, RuntimeError("details parser broke"))
+    hang = Hang(clock, 31, error)
     first, second = cand("home0000001", "Home"), cand("home0000002", "Later")
     api = SlowDataApi(hang, [first[1], second[1]])
     session.home = [first[0]]
@@ -928,8 +941,10 @@ async def test_details_failing_after_the_call_gave_up_on_them_are_logged(
         hang.let_finish()
 
     assert "details of 1 Candidates didn't arrive in time" in found["notice"]
-    assert any(r.levelno == logging.ERROR and r.exc_info for r in caplog.records)
-    assert "details parser broke" in caplog.text
+    late = [r for r in caplog.records if "details of Candidates" in r.getMessage()]
+    assert [r.levelno for r in late] == [level]
+    assert bool(late[0].exc_info) == (level == logging.ERROR)
+    assert logged in caplog.text
 
 
 async def test_embedding_failing_after_the_call_gave_up_on_it_is_logged(
@@ -947,8 +962,24 @@ async def test_embedding_failing_after_the_call_gave_up_on_it_is_logged(
         hang.let_finish()
 
     assert "embedding the Candidates took too long" in found["notice"]
-    assert any(r.levelno == logging.ERROR and r.exc_info for r in caplog.records)
-    assert "embedding crashed" in caplog.text
+    late = [r for r in caplog.records if "Embedding Candidates" in r.getMessage()]
+    assert [r.levelno for r in late] == [logging.ERROR]
+    assert late[0].exc_info and "embedding crashed" in caplog.text
+
+
+async def test_with_every_search_result_left_out_and_no_vectors_fit_is_unknown(
+    make_server: MakeServer, session: FakeSession, embedder: FakeEmbedder
+):
+    session.watch(watched(1, "Bread baking basics"))
+    api = feed(session, cand("home0000001", "Home"))
+    api.results = {"bread baking": ["seen0000001"]}  # Seen: left out
+    embedder.error = EmbedderUnavailable("The embedding model could not be loaded.")
+    async with Client(make_server(api, suggest=ON)) as c:
+        found = await suggest(c, request="bread baking")
+
+    assert api.searches and ids(found) == ["home0000001"]
+    assert "Listed in YouTube's order." in found["notice"]
+    assert "fitting the Request" not in found["notice"]
 
 
 async def test_without_the_embedder_searched_candidates_come_first_in_youtubes_order(
