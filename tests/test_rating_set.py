@@ -1,6 +1,7 @@
 """The rating set collection script, run through its entry point on made-up data in a
 temporary folder, with a fake session, Data API and Embedder (spec #26, ticket #34)."""
 
+import logging
 import shutil
 import sqlite3
 from pathlib import Path
@@ -21,6 +22,7 @@ from tests.fakes import (
     up_next,
     video,
 )
+from youtube_mcp.data_api import QuotaExceeded
 from youtube_mcp.server import create_server, taste_from_store
 from youtube_mcp.store import Store, embedding_text
 from youtube_mcp.suggest import (
@@ -377,3 +379,48 @@ def test_embedding_failure_exits_carry_no_request_unless_show_text_is_given(worl
     with pytest.raises(SystemExit) as failed:
         world.collect("--show-text")
     assert REQUEST in str(failed.value) and SECRET_TITLE in str(failed.value)
+
+
+def last_resort_logging(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Logging as a script run from the shell has it: no root handler, so Python's
+    last-resort handler prints warnings to stderr. Called in the test body: pytest adds
+    its capture handlers after fixtures are set up."""
+    monkeypatch.setattr(logging.root, "handlers", [])
+
+
+def test_no_source_answering_exits_naming_the_request_by_id_only(
+    world: World, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+):
+    last_resort_logging(monkeypatch)
+    world.session.expired = True  # home feed and every Up next fail ...
+    world.data_api.error = QuotaExceeded()  # ... and so does the search
+
+    with pytest.raises(SystemExit) as failed:
+        world.collect()
+    message = str(failed.value)
+    out, err = capfd.readouterr()
+    assert "No source" in message and "r1" in message and "--show-text" in message
+    for shown in (message, out, err):
+        assert REQUEST not in shown and SECRET_TITLE not in shown
+
+    with pytest.raises(SystemExit) as failed:
+        world.collect("--show-text")
+    assert SECRET_TITLE in str(failed.value)
+
+
+def test_log_records_that_name_watched_videos_reach_stderr_only_with_show_text(
+    world: World, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+):
+    last_resort_logging(monkeypatch)
+    world.session.up_next_error = RuntimeError("Up next broke")  # logged with the source
+
+    world.collect()
+
+    err = capfd.readouterr().err
+    assert SECRET_TITLE not in err and REQUEST not in err
+    assert "--show-text" in err  # told that something was hidden
+
+    world.collect("--overwrite", "--show-text")
+
+    err = capfd.readouterr().err
+    assert SECRET_TITLE in err and "Up next broke" in err

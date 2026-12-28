@@ -148,8 +148,9 @@ Two scripts build the blind rating test of ADR 0005 and a third scores it. Every
    the old set, its frozen Store and its Ratings are moved to a `backup-<time>/` folder
    inside the set folder (the script prints which), and a failed run leaves the old set
    as it was. It names Requests by id (`r1`, `r2`, ...) only, in its progress and its
-   errors: their text and the gathering notices (which can name watched videos) are
-   printed only with `--show-text`. Options: `--requests`, `--store`, `--out`,
+   errors: their text, the gathering notices and logged warnings (which can name watched
+   videos) are printed only with `--show-text`; without it, only the number of warnings
+   is. Options: `--requests`, `--store`, `--out`,
    `--per-request`, `--baseline`, `--show-text`.
 3. Rate: `uv run python -m scripts.rate --port 8765`, then open the printed URL
    (`http://127.0.0.1:8765/`). Each page shows a Request, then one Candidate's thumbnail,

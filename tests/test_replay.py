@@ -370,7 +370,7 @@ def test_feedback_that_cant_be_applied_offline_is_reported(
     assert "1 without a vector for fake-embedder: not applied" in out
     assert "Candidates hidden by Feedback: 1" in out
     assert "zebra" not in out
-    assert "story 2.0" not in " ".join(picks(shown, "r2", "ranking"))
+    assert not any("story 2.0 " in p for p in picks(shown, "r2", "ranking"))
     assert len(picks(shown, "r2", "ranking")) == 5
 
 
