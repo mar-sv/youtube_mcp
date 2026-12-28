@@ -61,6 +61,7 @@ from youtube_mcp.suggest import (
     SuggestSettings,
     Taste,
     build_taste,
+    fit_known,
     rank,
     resting,
     up_next_source,
@@ -1146,6 +1147,25 @@ def candidate_gatherer(
         threading.Thread(target=run, name="youtube-mcp-suggest", daemon=True).start()
         return future
 
+    def given_up(future: Future, what: str, expected: tuple[type[Exception], ...]) -> None:
+        """Log `future`'s exception if its job fails after the call stopped waiting for it:
+        nobody reads the result then. `expected` errors get the level they get on time."""
+
+        def report(done: Future) -> None:
+            e = done.exception()
+            if e is None:
+                return
+            if isinstance(e, ToolError) and isinstance(e.__cause__, expected):
+                e = e.__cause__  # e.g. fetch_details' Data API error, raised for the caller
+            if isinstance(e, expected):
+                (log.info if isinstance(e, ApiKeyMissing) else log.warning)(
+                    "%s failed after the time limit: %s", what, e
+                )
+            else:
+                log.error("%s failed unexpectedly after the time limit", what, exc_info=e)
+
+        future.add_done_callback(report)
+
     def wait_until(deadline: datetime, futures: Iterable[Future]) -> None:
         """Wait until every one of `futures` is done or `deadline` passes on the clock; at
         least one poll, so that a quick job started just past the deadline still counts."""
@@ -1175,6 +1195,11 @@ def candidate_gatherer(
         skipped: list[str] = []
         for name, future in futures.items():
             if not future.done():
+                given_up(
+                    future,
+                    f"Suggestion source {name}",
+                    (SessionUnavailable, UpNextUnavailable, DataApiError),
+                )
                 skipped.append(f"{name} (no answer in time)")
                 continue
             try:
@@ -1257,6 +1282,7 @@ def candidate_gatherer(
             if fetching.done():
                 details = fetching.result()  # a Data API error with nothing cached raises
             else:
+                given_up(fetching, "Fetching the details of Candidates", (DataApiError,))
                 details = store.cached_videos(ids)  # those cached before or by now
                 if late := sum(i not in details for i in ids):
                     notices.append(
@@ -1280,15 +1306,13 @@ def candidate_gatherer(
         current = taste()
         vectors: list[NDArray[np.float32] | None] = [None] * len(videos)
         request_vector: NDArray[np.float32] | None = None
-        in_order = "Listed in YouTube's order" + (
-            "." if request is None else ", those fitting the Request first."
-        )
+        unranked: list[str] = []  # why not ranked by taste; the order is told once fit is known
         if not current.videos:
             why = embedder_unavailable() or (
                 "no video watched most of or liked has a vector yet (they may still be "
                 "being embedded)."
             )
-            notices.append(f"Not ranked by taste: {why} {in_order}")
+            unranked.append(f"Not ranked by taste: {why}")
         unembedded = given.unembedded(embedder.model)
         embedded: list[tuple[int, NDArray[np.float32], str]] = []
         if videos and (current.videos or request is not None or always_embed):
@@ -1300,9 +1324,8 @@ def candidate_gatherer(
             wait_until(end, [embedding])
             try:
                 if not embedding.done():
-                    notices.append(
-                        f"Not ranked by taste: embedding the Candidates took too long. {in_order}"
-                    )
+                    given_up(embedding, "Embedding Candidates", (EmbedderUnavailable,))
+                    unranked.append("Not ranked by taste: embedding the Candidates took too long.")
                 else:
                     found = list(embedding.result())
                     asked = found.pop() if request is not None else None
@@ -1313,15 +1336,18 @@ def candidate_gatherer(
                     vectors, request_vector = list(found[: len(videos)]), asked
             except EmbedderUnavailable as e:
                 log.warning("Ranking by taste skipped: %s", e)
-                notices.append(f"Not ranked by taste: {e} {in_order}")
+                unranked.append(f"Not ranked by taste: {e}")
             except Exception:
                 log.exception("Embedding Candidates failed")
-                notices.append(
-                    "Not ranked by taste: embedding failed unexpectedly (see the server log). "
-                    + in_order
+                unranked.append(
+                    "Not ranked by taste: embedding failed unexpectedly (see the server log)."
                 )
         candidates = [Candidate(d, places[d.id], v) for d, v in zip(videos, vectors, strict=True)]
         fit = None if request is None else Request(request, request_vector)
+        in_order = "Listed in YouTube's order" + (
+            ", those fitting the Request first." if fit_known(candidates, fit) else "."
+        )
+        notices.extend(f"{why} {in_order}" for why in unranked)
         if given.steering and videos and (not current.videos or any(v is None for v in vectors)):
             notices.append("Feedback on similar videos and subjects isn't applied either.")
         given = GivenFeedback(given.given, {seq: (v, m) for seq, v, m in embedded})

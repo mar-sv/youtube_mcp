@@ -2,6 +2,7 @@
 with a Request, a YouTube search, ranked by fit to the Request and taste, with variety
 limits."""
 
+import logging
 import sqlite3
 import threading
 from collections.abc import Callable, Iterable, Iterator, Sequence
@@ -317,10 +318,12 @@ class SlowUpNext(FakeSession):
         super().__init__()
         self.clock = clock
         self.release = threading.Event()
+        self.finished = False
 
     def up_next(self, video_id: str) -> list[UpNextEntry]:
         self.clock.advance(seconds=31)
         self.release.wait(timeout=10)
+        self.finished = True
         return super().up_next(video_id)
 
 
@@ -335,7 +338,7 @@ async def test_a_slow_source_cannot_hold_the_call_past_the_time_limit(
     try:
         async with Client(make_server(api, session_=slow, suggest=ON)) as c:
             found = await suggest(c)
-            answered = not slow.release.is_set()
+            answered = not slow.finished
     finally:
         slow.release.set()
 
@@ -345,17 +348,29 @@ async def test_a_slow_source_cannot_hold_the_call_past_the_time_limit(
 
 
 class Hang:
-    """Once armed, takes `seconds` on the fake clock, then hangs until released."""
+    """Once armed, takes `seconds` on the fake clock, then hangs until released; then
+    raises `error` if one is given."""
 
-    def __init__(self, clock: FakeClock, seconds: float):
-        self.clock, self.seconds = clock, seconds
+    def __init__(self, clock: FakeClock, seconds: float, error: Exception | None = None):
+        self.clock, self.seconds, self.error = clock, seconds, error
         self.armed = False
         self.release = threading.Event()
+        self.finished = False
 
     def __call__(self) -> None:
         if self.armed:
             self.clock.advance(seconds=self.seconds)
             self.release.wait(timeout=10)
+            self.finished = True
+            if self.error is not None:
+                raise self.error
+
+    def let_finish(self) -> None:
+        """Release the hung job and wait for every job the call gave up on to end."""
+        self.release.set()
+        for t in threading.enumerate():
+            if t.name == "youtube-mcp-suggest":
+                t.join(timeout=10)
 
 
 class SlowHistory(FakeSession):
@@ -401,7 +416,7 @@ async def test_a_slow_refresh_is_left_running_and_stored_data_serves(
             clock.advance(hours=2)
             hang.armed = True
             found = await suggest(c)
-            answered = not hang.release.is_set()
+            answered = not hang.finished
     finally:
         hang.release.set()
 
@@ -423,7 +438,7 @@ async def test_details_arriving_too_late_leave_their_candidates_out(
             session.home = [first[0], second[0]]
             hang.armed = True
             found = await suggest(c)
-            answered = not hang.release.is_set()
+            answered = not hang.finished
     finally:
         hang.release.set()
 
@@ -443,7 +458,7 @@ async def test_embedding_too_slow_falls_back_to_source_order(
             ranked = await suggest(c)
             hang.armed = True
             fallback = await suggest(c)
-            answered = not hang.release.is_set()
+            answered = not hang.finished
     finally:
         hang.release.set()
 
@@ -823,6 +838,8 @@ async def test_with_neither_search_nor_vectors_fit_is_unknown_and_new_channels_k
     assert "newc0000001" in ids(found)
     assert not any("Request" in i["reason"] for i in found["items"])
     assert "quota is used up" in found["notice"]
+    assert "Listed in YouTube's order." in found["notice"]
+    assert "fitting the Request" not in found["notice"]
 
 
 class SlowSearch(FakeDataApi):
@@ -846,13 +863,123 @@ async def test_a_slow_search_cannot_hold_the_call_past_the_time_limit(
     try:
         async with Client(make_server(api, suggest=ON)) as c:
             found = await suggest(c, request="anything at all")
-            answered = not hang.release.is_set()
+            answered = not hang.finished
     finally:
         hang.release.set()
 
     assert answered
     assert ids(found) == ["home0000001"]
     assert "YouTube search (no answer in time)" in found["notice"]
+
+
+async def test_a_source_failing_after_the_call_gave_up_on_it_is_logged(
+    make_server: MakeServer, session: FakeSession, clock: FakeClock, caplog
+):
+    hang = Hang(clock, 31, RuntimeError("search parser broke"))
+    hang.armed = True
+    home = cand("home0000001", "Home")
+    api = SlowSearch(hang, [home[1]])
+    session.home = [home[0]]
+    try:
+        async with Client(make_server(api, suggest=ON)) as c:
+            found = await suggest(c, request="anything at all")
+    finally:
+        hang.let_finish()
+
+    assert "YouTube search (no answer in time)" in found["notice"]
+    late = [r for r in caplog.records if "YouTube search" in r.getMessage()]
+    assert [r.levelno for r in late] == [logging.ERROR]
+    assert late[0].exc_info and "search parser broke" in caplog.text
+
+
+async def test_an_expected_source_error_after_the_call_gave_up_is_logged_once_as_a_warning(
+    make_server: MakeServer, session: FakeSession, clock: FakeClock, caplog
+):
+    hang = Hang(clock, 31, QuotaExceeded())
+    hang.armed = True
+    home = cand("home0000001", "Home")
+    api = SlowSearch(hang, [home[1]])
+    session.home = [home[0]]
+    try:
+        async with Client(make_server(api, suggest=ON)) as c:
+            await suggest(c, request="anything at all")
+    finally:
+        hang.let_finish()
+
+    late = [r for r in caplog.records if "YouTube search" in r.getMessage()]
+    assert [r.levelno for r in late] == [logging.WARNING]
+    assert "quota is used up" in late[0].getMessage() and not late[0].exc_info
+
+
+@pytest.mark.parametrize(
+    ("error", "level", "logged"),
+    [
+        (RuntimeError("details parser broke"), logging.ERROR, "details parser broke"),
+        (QuotaExceeded(), logging.WARNING, "quota is used up"),
+    ],
+)
+async def test_details_failing_after_the_call_gave_up_on_them_are_logged(
+    make_server: MakeServer,
+    session: FakeSession,
+    clock: FakeClock,
+    caplog,
+    error: Exception,
+    level: int,
+    logged: str,
+):
+    hang = Hang(clock, 31, error)
+    first, second = cand("home0000001", "Home"), cand("home0000002", "Later")
+    api = SlowDataApi(hang, [first[1], second[1]])
+    session.home = [first[0]]
+    try:
+        async with Client(make_server(api, suggest=ON)) as c:
+            await suggest(c)  # caches the first one's details
+            session.home = [first[0], second[0]]
+            hang.armed = True
+            found = await suggest(c)
+    finally:
+        hang.let_finish()
+
+    assert "details of 1 Candidates didn't arrive in time" in found["notice"]
+    late = [r for r in caplog.records if "details of Candidates" in r.getMessage()]
+    assert [r.levelno for r in late] == [level]
+    assert bool(late[0].exc_info) == (level == logging.ERROR)
+    assert logged in caplog.text
+
+
+async def test_embedding_failing_after_the_call_gave_up_on_it_is_logged(
+    make_server: MakeServer, session: FakeSession, clock: FakeClock, caplog
+):
+    hang = Hang(clock, 31, RuntimeError("embedding crashed"))
+    session.watch(*(watched(n, f"Trail running day {n}") for n in range(3)))
+    api = feed(session, cand("other000001", "Desk"), cand("runs0000001", "Marathon"))
+    try:
+        async with Client(make_server(api, embedder_=SlowEmbedder(hang), suggest=ON)) as c:
+            await suggest(c)
+            hang.armed = True
+            found = await suggest(c)
+    finally:
+        hang.let_finish()
+
+    assert "embedding the Candidates took too long" in found["notice"]
+    late = [r for r in caplog.records if "Embedding Candidates" in r.getMessage()]
+    assert [r.levelno for r in late] == [logging.ERROR]
+    assert late[0].exc_info and "embedding crashed" in caplog.text
+
+
+async def test_with_every_search_result_left_out_and_no_vectors_fit_is_unknown(
+    make_server: MakeServer, session: FakeSession, embedder: FakeEmbedder
+):
+    session.watch(watched(1, "Bread baking basics"))
+    api = feed(session, cand("home0000001", "Home"))
+    api.results = {"bread baking": ["seen0000001"]}  # Seen: left out
+    embedder.error = EmbedderUnavailable("The embedding model could not be loaded.")
+    async with Client(make_server(api, suggest=ON)) as c:
+        found = await suggest(c, request="bread baking")
+
+    assert api.searches and ids(found) == ["home0000001"]
+    assert "Listed in YouTube's order." in found["notice"]
+    assert "fitting the Request" not in found["notice"]
 
 
 async def test_without_the_embedder_searched_candidates_come_first_in_youtubes_order(
